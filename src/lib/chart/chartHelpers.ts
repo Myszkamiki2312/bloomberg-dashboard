@@ -17,26 +17,24 @@ export function cleanBars(data: OHLCBar[]): OHLCBar[] {
   return deduped.filter(b => b.close >= median * 0.2 && b.close <= median * 5)
 }
 
-// lightweight-charts gives back a BusinessDay object ({year,month,day}) when
-// bar times were passed in as 'YYYY-MM-DD' strings, or a UTC timestamp
-// (seconds) otherwise -- handle both.
 export function formatChartDate(time: Time): string {
-  const date =
-    typeof time === 'object' && time !== null && 'year' in time
-      ? new Date(Date.UTC(time.year, time.month - 1, time.day))
-      : new Date(Number(time) * 1000)
-  return date.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' })
+  const day = timeKey(time)
+  const date = new Date(`${day}T00:00:00Z`)
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day) return ''
+
+  return date.toLocaleDateString('pl-PL', {
+    timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric',
+  })
 }
 
-// Canonical 'YYYY-MM-DD' key so bar times (always strings) and crosshair
-// times (BusinessDay object or timestamp, depending on how lightweight-charts
-// parsed the input) can be matched to the same news-by-day lookup.
+// Match chart bars and crosshair events to the same UTC news day.
 export function timeKey(time: Time | string): string {
   if (typeof time === 'string') return time.slice(0, 10)
   if (typeof time === 'object' && time !== null && 'year' in time) {
     return `${time.year}-${String(time.month).padStart(2, '0')}-${String(time.day).padStart(2, '0')}`
   }
-  return new Date(Number(time) * 1000).toISOString().slice(0, 10)
+  const date = new Date(Number(time) * 1000)
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : ''
 }
 
 export function nearestBarTime(bars: OHLCBar[], targetMs: number): string | null {

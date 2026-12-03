@@ -65,21 +65,23 @@ describe('cleanBars', () => {
 })
 
 describe('formatChartDate', () => {
-  it('formats a BusinessDay object', () => {
-    const result = formatChartDate({ year: 2026, month: 9, day: 6 })
-    const expected = new Date(Date.UTC(2026, 8, 6)).toLocaleDateString('pl-PL', {
-      day: '2-digit', month: '2-digit', year: 'numeric',
-    })
-    expect(result).toBe(expected)
+  it('formats the original date string returned when hovering a daily bar', () => {
+    expect(formatChartDate('2026-09-06')).toBe('06.09.2026')
   })
 
-  it('formats a UTC timestamp (seconds)', () => {
-    const seconds = Math.floor(new Date('2026-09-06T12:00:00.000Z').getTime() / 1000)
-    const result = formatChartDate(seconds as Time)
-    const expected = new Date(seconds * 1000).toLocaleDateString('pl-PL', {
-      day: '2-digit', month: '2-digit', year: 'numeric',
-    })
-    expect(result).toBe(expected)
+  it('formats a BusinessDay object', () => {
+    expect(formatChartDate({ year: 2026, month: 9, day: 6 })).toBe('06.09.2026')
+  })
+
+  it('formats the same UTC day when a timestamp is at midnight', () => {
+    const seconds = Math.floor(new Date('2026-09-06T00:00:00.000Z').getTime() / 1000)
+    expect(formatChartDate(seconds as Time)).toBe('06.09.2026')
+  })
+
+  it('omits invalid dates, including dates that would roll into the next month', () => {
+    expect(formatChartDate('not-a-date')).toBe('')
+    expect(formatChartDate('2026-02-29')).toBe('')
+    expect(formatChartDate(Number.NaN as Time)).toBe('')
   })
 })
 

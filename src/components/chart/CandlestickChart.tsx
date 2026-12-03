@@ -147,7 +147,7 @@ export default function CandlestickChart() {
 
       chart.subscribeCrosshairMove(param => {
         const point = param.point
-        if (!param.time || !point || point.x < 0 || point.y < 0 || !chartRef.current) {
+        if (param.time == null || !point || point.x < 0 || point.y < 0 || !chartRef.current) {
           tooltip.style.display = 'none'
           return
         }
@@ -158,9 +158,12 @@ export default function CandlestickChart() {
         }
 
         const newsItem = newsByTimeRef.current.get(timeKey(param.time))
+        const date = formatChartDate(param.time)
+        const price = formatPrice(seriesValue.value)
+        const label = date ? `${date} (${price})` : price
         tooltip.textContent = newsItem
-          ? `${formatChartDate(param.time)} (${formatPrice(seriesValue.value)}) 📰 ${newsItem.title.slice(0, 50)}`
-          : `${formatChartDate(param.time)} (${formatPrice(seriesValue.value)})`
+          ? `${label} 📰 ${newsItem.title.slice(0, 50)}`
+          : label
         tooltip.style.display = 'block'
         const containerWidth = chartRef.current.clientWidth
         const left = point.x + 12 + tooltip.offsetWidth > containerWidth
