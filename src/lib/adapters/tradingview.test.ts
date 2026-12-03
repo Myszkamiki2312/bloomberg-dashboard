@@ -116,6 +116,24 @@ describe('fetchTradingViewIndices', () => {
     const result = await freshFetch()
     expect(result).toEqual([])
   })
+
+  it('keeps the original timestamp when serving cached indices after a failed refresh', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(0)
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(jsonResponse({ data: [scanRow('SP:SPX')] }))
+        .mockResolvedValueOnce(jsonResponse({}, false, 503))
+      const { fetchTradingViewIndices: freshFetch } = await import('./tradingview')
+      const first = await freshFetch()
+
+      vi.setSystemTime(26_000)
+      expect(await freshFetch()).toEqual(first)
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('tradingview scan caching behavior', () => {
@@ -133,8 +151,10 @@ describe('tradingview scan caching behavior', () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       jsonResponse({ data: [scanRow('NASDAQ:CACHE1')] })
     )
-    await fetchTradingViewPrices([{ symbol: 'CACHE1', type: 'stock' }])
-    await fetchTradingViewPrices([{ symbol: 'CACHE1', type: 'stock' }])
+    const symbols = [{ symbol: 'CACHE1', type: 'stock' as const }]
+    const first = await fetchTradingViewPrices(symbols)
+    vi.setSystemTime(10_000)
+    expect(await fetchTradingViewPrices(symbols)).toEqual(first)
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
@@ -142,9 +162,10 @@ describe('tradingview scan caching behavior', () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       jsonResponse({ data: [scanRow('NASDAQ:CACHE2')] })
     )
-    await fetchTradingViewPrices([{ symbol: 'CACHE2', type: 'stock' }])
+    const first = await fetchTradingViewPrices([{ symbol: 'CACHE2', type: 'stock' }])
     vi.setSystemTime(26_000) // past the 25s fresh window
-    await fetchTradingViewPrices([{ symbol: 'CACHE2', type: 'stock' }])
+    const second = await fetchTradingViewPrices([{ symbol: 'CACHE2', type: 'stock' }])
+    expect(new Date(second[0].lastUpdated).getTime() - new Date(first[0].lastUpdated).getTime()).toBe(26_000)
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
@@ -168,10 +189,12 @@ describe('tradingview scan caching behavior', () => {
 
     vi.setSystemTime(26_000) // stale but not yet expired (5 min)
     ;(fetch as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('network blip'))
-    const second = await fetchTradingViewPrices([{ symbol: 'CACHE4', type: 'stock' }])
-
-    // lastUpdated is stamped fresh on every call, so compare everything else
-    expect({ ...second[0], lastUpdated: null }).toEqual({ ...first[0], lastUpdated: null })
+    const results = await Promise.all([
+      fetchTradingViewPrices([{ symbol: 'CACHE4', type: 'stock' }]),
+      fetchTradingViewPrices([{ symbol: 'CACHE4', type: 'stock' }]),
+    ])
+    expect(results).toEqual([first, first])
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('throws once the stale window has also expired and the refresh fails', async () => {

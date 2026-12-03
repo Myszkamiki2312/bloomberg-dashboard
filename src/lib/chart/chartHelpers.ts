@@ -4,7 +4,7 @@ import type { OHLCBar } from '@/types'
 export function cleanBars(data: OHLCBar[]): OHLCBar[] {
   if (!data.length) return []
   const sorted = [...data].sort((a, b) => a.time.localeCompare(b.time))
-  // Last bar per date (4h CoinGecko → daily close)
+  // Keep the latest version of any duplicate daily bar.
   const deduped = sorted.filter((bar, i, arr) =>
     i === arr.length - 1 || bar.time !== arr[i + 1].time
   ).filter(b => isFinite(b.close) && b.close > 0)

@@ -132,7 +132,7 @@ describe('getOHLC', () => {
     vi.mocked(fetchCryptoOHLC).mockResolvedValue([bar('2026-01-01')])
     const bars = await getOHLC('BTC', 'crypto', 500)
     expect(bars).toEqual([bar('2026-01-01')])
-    expect(fetchCryptoOHLC).toHaveBeenCalledWith('BTC', 365) // clamped to 365
+    expect(fetchCryptoOHLC).toHaveBeenCalledWith('BTC', 365, 'day') // clamped to 365
   })
 
   it('falls back to mock when CoinGecko OHLC throws', async () => {

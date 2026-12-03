@@ -98,6 +98,22 @@ describe('fetchCryptoOHLC', () => {
     expect(bars).toHaveLength(1)
   })
 
+  it('aggregates chart candles chronologically for each UTC day, including the midnight close', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse([
+      [Date.parse('2026-12-03T08:00:00Z'), 112, 115, 109, 113],
+      [Date.parse('2026-12-04T00:00:00Z'), 113, 114, 100, 103],
+      [Date.parse('2026-12-03T04:00:00Z'), 105, 118, 104, 112],
+      [Date.parse('2026-12-04T04:00:00Z'), 103, 116, 102, 110],
+    ]))
+
+    const bars = await fetchCryptoOHLC('BTC', 7, 'day')
+
+    expect(bars).toMatchObject([
+      { time: '2026-12-03', open: 105, high: 118, low: 100, close: 103, source: 'CoinGecko', quality: 'live' },
+      { time: '2026-12-04', open: 103, high: 116, low: 102, close: 110, source: 'CoinGecko', quality: 'live' },
+    ])
+  })
+
   it('throws when the HTTP response is not ok', async () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(jsonResponse({}, false))
     await expect(fetchCryptoOHLC('BTC')).rejects.toThrow('CoinGecko OHLC 500')

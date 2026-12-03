@@ -59,7 +59,7 @@ export async function getOHLC(symbol: string, type: 'stock' | 'crypto', days = 9
     if (type === 'crypto') {
       // Unknown crypto (not in COIN_IDS) → skip stock APIs, go straight to mock
       if (!getCoinId(symbol)) return getMockOHLC(symbol, days)
-      const data = await fetchCryptoOHLC(symbol, Math.min(days, 365))
+      const data = await fetchCryptoOHLC(symbol, Math.min(days, 365), 'day')
       if (data.length > 0) return data
     } else {
       const data = await fetchStockOHLC(symbol, days)

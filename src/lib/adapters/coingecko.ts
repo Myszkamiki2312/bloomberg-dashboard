@@ -94,7 +94,11 @@ export async function fetchCryptoPrices(symbols: string[]): Promise<AssetPrice[]
     .filter(Boolean) as AssetPrice[]
 }
 
-export async function fetchCryptoOHLC(symbol: string, days = 30): Promise<OHLCBar[]> {
+export async function fetchCryptoOHLC(
+  symbol: string,
+  days = 30,
+  resolution: 'source' | 'day' = 'source'
+): Promise<OHLCBar[]> {
   const id = getCoinId(symbol)
   if (!id) throw new Error(`Unknown coin: ${symbol}`)
 
@@ -109,16 +113,38 @@ export async function fetchCryptoOHLC(symbol: string, days = 30): Promise<OHLCBa
   const data: unknown = await res.json()
   if (!Array.isArray(data)) throw new Error('CoinGecko OHLC: unexpected response format')
 
-  return (data as [number, number, number, number, number][])
+  // CoinGecko returns candles spanning several days for requests above 30 days.
+  const aggregateDaily = resolution === 'day' && days <= 30
+  const candles = (data as [number, number, number, number, number][])
     .filter(([ts]) => typeof ts === 'number' && isFinite(ts))
-    .map(([ts, open, high, low, close]) => ({
-      time: new Date(ts).toISOString().split('T')[0],
-      open,
-      high,
-      low,
-      close,
-      source: 'CoinGecko',
-      quality: 'live' as const,
-      lastUpdated: new Date().toISOString(),
-    }))
+  if (aggregateDaily) candles.sort(([a], [b]) => a - b)
+
+  const lastUpdated = new Date().toISOString()
+  const bars: OHLCBar[] = candles.map(([ts, open, high, low, close]) => ({
+    // The timestamp marks the end of the candle. A midnight close ends the previous UTC day.
+    time: new Date(aggregateDaily ? ts - 1 : ts).toISOString().slice(0, 10),
+    open,
+    high,
+    low,
+    close,
+    source: 'CoinGecko',
+    quality: 'live',
+    lastUpdated,
+  }))
+  if (!aggregateDaily) return bars
+
+  const daily: OHLCBar[] = []
+  for (const bar of bars) {
+    if (![bar.open, bar.high, bar.low, bar.close].every(value => Number.isFinite(value) && value > 0)) continue
+
+    const prev = daily[daily.length - 1]
+    if (prev?.time !== bar.time) {
+      daily.push(bar)
+      continue
+    }
+    prev.high = Math.max(prev.high, bar.high)
+    prev.low = Math.min(prev.low, bar.low)
+    prev.close = bar.close
+  }
+  return daily
 }

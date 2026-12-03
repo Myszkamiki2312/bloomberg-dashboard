@@ -7,6 +7,8 @@ import TerminalCard from '@/components/ui/TerminalCard'
 import { formatDate } from '@/lib/utils/formatters'
 import { SkeletonBlock } from '@/components/ui/Skeleton'
 
+const REFRESH_MINUTES = 15
+
 const fetcher = async (url: string) => {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -28,7 +30,7 @@ export default function EconomicCalendar() {
   const [countryFilter, setCountryFilter] = useState('ALL')
   const [importanceFilter, setImportanceFilter] = useState<'all' | EconomicEvent['importance']>('all')
   const { data: events = [], isLoading, error } = useSWR<EconomicEvent[]>('/api/calendar', fetcher, {
-    refreshInterval: 3600000,
+    refreshInterval: REFRESH_MINUTES * 60_000,
     revalidateOnFocus: false,
   })
 
@@ -46,13 +48,14 @@ export default function EconomicCalendar() {
   const sortedDays = Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b))
   sortedDays.forEach(([, day]) => day.sort((a, b) => a.time.localeCompare(b.time)))
   const hasDemoData = events.some(event => event.quality === 'demo')
-  const calendarBadge = events.length === 0 ? 'ŁADOWANIE' : hasDemoData ? 'DEMO' : 'BIEŻĄCE'
+  const hasDelayedData = events.some(event => event.quality === 'delayed')
+  const calendarBadge = hasDemoData ? 'DEMO' : hasDelayedData ? 'OPÓŹNIONE' : events.length ? 'BIEŻĄCE' : 'ŁADOWANIE'
 
   return (
     <TerminalCard
       title="Kalendarz ekonomiczny"
       badge={calendarBadge}
-      badgeColor={hasDemoData ? 'muted' : events.length ? 'cyan' : 'muted'}
+      badgeColor={hasDemoData || !events.length ? 'muted' : hasDelayedData ? 'amber' : 'cyan'}
       className="h-full"
     >
       <div className={clsx(
@@ -61,7 +64,7 @@ export default function EconomicCalendar() {
       )}>
         {hasDemoData
           ? 'Fallback demonstracyjny · harmonogram nie jest aktualnym kalendarzem'
-          : 'TradingView Economic Calendar — nieoficjalne · czas Europe/Warsaw · aktualizacja co 15 min'}
+          : `TradingView Economic Calendar — nieoficjalne · czas Europe/Warsaw · aktualizacja co ${REFRESH_MINUTES} min`}
       </div>
       <div className="flex items-center gap-1 px-2 py-1 border-b border-[#1c1c1c] bg-[#050505] text-[9px]">
         <select

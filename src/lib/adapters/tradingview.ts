@@ -34,6 +34,7 @@ interface ParsedQuote {
   marketCap: number
   currency: string
   updateMode: string
+  lastUpdated: string
 }
 
 interface ScanCacheEntry {
@@ -75,7 +76,7 @@ function numberOrZero(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-function parseRow(row: ScanRow): ParsedQuote | null {
+function parseRow(row: ScanRow, lastUpdated: string): ParsedQuote | null {
   if (!Array.isArray(row.d)) return null
   const price = numberOrZero(row.d[2])
   if (price <= 0) return null
@@ -89,6 +90,7 @@ function parseRow(row: ScanRow): ParsedQuote | null {
     marketCap: numberOrZero(row.d[5]),
     currency: typeof row.d[6] === 'string' ? row.d[6] : '',
     updateMode: typeof row.d[7] === 'string' ? row.d[7] : 'unknown',
+    lastUpdated,
   }
 }
 
@@ -111,9 +113,10 @@ async function requestScan(tickers: string[]): Promise<Map<string, ParsedQuote>>
   const json = await response.json() as ScanResponse
   if (!Array.isArray(json.data)) throw new Error('TradingView scanner: unexpected response format')
 
+  const lastUpdated = new Date().toISOString()
   const quotes = new Map<string, ParsedQuote>()
   for (const row of json.data) {
-    const quote = parseRow(row)
+    const quote = parseRow(row, lastUpdated)
     if (quote) quotes.set(quote.ticker, quote)
   }
   return quotes
@@ -132,22 +135,21 @@ async function scan(tickers: string[]): Promise<Map<string, ParsedQuote>> {
   if (existingRequest) return new Map(await existingRequest)
 
   const request = requestScan(uniqueTickers)
-  inFlightScans.set(cacheKey, request)
-
-  try {
-    const quotes = await request
-    scanCache.set(cacheKey, {
-      quotes,
-      freshUntil: now + FRESH_CACHE_MS,
-      staleUntil: now + STALE_CACHE_MS,
+    .then(quotes => {
+      scanCache.set(cacheKey, {
+        quotes,
+        freshUntil: now + FRESH_CACHE_MS,
+        staleUntil: now + STALE_CACHE_MS,
+      })
+      return quotes
     })
-    return new Map(quotes)
-  } catch (error) {
-    if (cached && cached.staleUntil > now) return new Map(cached.quotes)
-    throw error
-  } finally {
-    inFlightScans.delete(cacheKey)
-  }
+    .catch(error => {
+      if (cached && cached.staleUntil > now) return cached.quotes
+      throw error
+    })
+    .finally(() => inFlightScans.delete(cacheKey))
+  inFlightScans.set(cacheKey, request)
+  return new Map(await request)
 }
 
 function candidatesFor(symbol: string, type: 'stock' | 'crypto'): string[] {
@@ -198,7 +200,6 @@ export async function fetchTradingViewPrices(
 ): Promise<AssetPrice[]> {
   const candidates = new Map(symbols.map(item => [item.symbol, candidatesFor(item.symbol, item.type)]))
   const quotes = await scan([...candidates.values()].flat())
-  const now = new Date().toISOString()
 
   return symbols.flatMap(item => {
     const quote = candidates.get(item.symbol)?.map(ticker => quotes.get(ticker)).find(Boolean)
@@ -214,7 +215,7 @@ export async function fetchTradingViewPrices(
       marketCap: quote.marketCap,
       type: item.type,
       currency: normalizedCurrency(quote.currency),
-      lastUpdated: now,
+      lastUpdated: quote.lastUpdated,
       source: sourceLabel(quote),
       quality: 'delayed' as const,
     }]
@@ -223,7 +224,6 @@ export async function fetchTradingViewPrices(
 
 export async function fetchTradingViewIndices(): Promise<MarketIndex[]> {
   const quotes = await scan(INDEX_TICKERS.map(index => index.ticker))
-  const now = new Date().toISOString()
 
   return INDEX_TICKERS.flatMap(index => {
     const quote = quotes.get(index.ticker)
@@ -235,7 +235,7 @@ export async function fetchTradingViewIndices(): Promise<MarketIndex[]> {
       value: quote.price,
       change: absoluteChange(quote.price, quote.changePercent),
       pct: quote.changePercent,
-      lastUpdated: now,
+      lastUpdated: quote.lastUpdated,
       source: sourceLabel(quote),
       quality: 'delayed' as const,
     }]
