@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { getMockPrices, getMockOHLC, getMockNews, getMockCalendar, getMockAISummary } from './mock'
 
 describe('getMockPrices', () => {
@@ -42,9 +42,13 @@ describe('getMockOHLC', () => {
   })
 
   it('is deterministic for the same symbol and day count', () => {
-    const a = getMockOHLC('BTC', 10)
-    const b = getMockOHLC('BTC', 10)
-    expect(a).toEqual(b)
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-06-01T12:00:00Z'))
+      expect(getMockOHLC('BTC', 10)).toEqual(getMockOHLC('BTC', 10))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('produces a different (but still deterministic) series for a different symbol', () => {

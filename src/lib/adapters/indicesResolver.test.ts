@@ -98,6 +98,10 @@ describe('resolveIndexValue', () => {
 })
 
 describe('INDICES', () => {
+  it('uses the Nasdaq-100 symbol and name in the Yahoo fallback', () => {
+    expect(INDICES.find(index => index.label === 'NDX')).toMatchObject({ ticker: '^NDX', name: 'Nasdaq-100' })
+  })
+
   it('has a unique label and ticker per entry', () => {
     expect(new Set(INDICES.map(i => i.label)).size).toBe(INDICES.length)
     expect(new Set(INDICES.map(i => i.ticker)).size).toBe(INDICES.length)

@@ -23,6 +23,18 @@ const TIMEFRAMES = [
   { label: '1Y', days: 365 },
 ]
 
+function volumePoints(bars: OHLCBar[]) {
+  return bars.flatMap((bar, i) => {
+    if (bar.volume == null || !Number.isFinite(bar.volume) || bar.volume < 0) return []
+
+    return [{
+      time: bar.time,
+      value: bar.volume,
+      color: i === 0 || bar.close >= bars[i - 1].close ? 'rgba(0,255,65,0.5)' : 'rgba(255,0,64,0.5)',
+    }]
+  })
+}
+
 export default function CandlestickChart() {
   const { selectedSymbol, selectedType, watchlist } = useStore()
   const [days, setDays] = useState(7)
@@ -36,7 +48,10 @@ export default function CandlestickChart() {
   const newsByTimeRef = useRef<Map<string, NewsItem>>(new Map())
 
   const swrKey = `/api/chart?symbol=${selectedSymbol}&type=${selectedType}&days=${days}`
-  const { data, isLoading, error } = useSWR<OHLCBar[]>(swrKey, fetcher, { revalidateOnFocus: false })
+  const { data, isLoading, error } = useSWR<OHLCBar[]>(swrKey, fetcher, {
+    revalidateOnFocus: false,
+    keepPreviousData: false,
+  })
   // Same key NewsPanel uses -- SWR dedupes this into one shared request/cache.
   const { data: news = [] } = useSWR<NewsItem[]>('/api/news', fetcher, { revalidateOnFocus: false })
 
@@ -47,22 +62,7 @@ export default function CandlestickChart() {
     return (entry?.name.split(' ')[0] ?? selectedSymbol).toLowerCase()
   }, [watchlist, selectedSymbol])
 
-  // Clear chart when symbol/days change so stale data from prev symbol isn't shown
-  const prevKey = useRef(swrKey)
-  const [clearing, setClearing] = useState(false)
-  useEffect(() => {
-    if (prevKey.current !== swrKey) {
-      prevKey.current = swrKey
-      setClearing(true)
-      if (seriesRef.current) seriesRef.current.setData([])
-    }
-  }, [swrKey])
-  useEffect(() => {
-    // Clear the "clearing" state once new data arrives (even if empty — to show "Brak danych")
-    if (clearing && data !== undefined) setClearing(false)
-  }, [data, clearing])
-
-  const displayData = useMemo(() => clearing || !data ? [] : data, [clearing, data])
+  const chartBars = useMemo(() => cleanBars(data ?? []), [data])
 
   useEffect(() => {
     if (!chartRef.current) return
@@ -172,17 +172,11 @@ export default function CandlestickChart() {
         tooltip.style.left = `${Math.max(0, left)}px`
       })
 
-      if (pendingData.current.length > 0) {
-        const clean = cleanBars(pendingData.current)
-        if (clean.length > 0) {
-          areaSeries.setData(clean.map(b => ({ time: b.time, value: b.close })))
-          volumeSeries.setData(clean.map((b, i) => ({
-            time: b.time,
-            value: b.volume ?? 0,
-            color: i === 0 || b.close >= clean[i - 1].close ? 'rgba(0,255,65,0.5)' : 'rgba(255,0,64,0.5)',
-          })))
-          chart.timeScale().fitContent()
-        }
+      const bars = pendingData.current
+      if (bars.length > 0) {
+        areaSeries.setData(bars.map(b => ({ time: b.time, value: b.close })))
+        volumeSeries.setData(volumePoints(bars))
+        chart.timeScale().fitContent()
       }
 
       const applySize = () => {
@@ -217,12 +211,18 @@ export default function CandlestickChart() {
   }, [])
 
   useEffect(() => {
-    pendingData.current = displayData
-    if (!seriesRef.current || !displayData.length) return
-    const clean = cleanBars(displayData)
-    if (!clean.length) return
+    pendingData.current = chartBars
+    if (!seriesRef.current) return
+    if (chartBars.length === 0) {
+      seriesRef.current.setData([])
+      volumeSeriesRef.current?.setData([])
+      seriesRef.current.setMarkers([])
+      newsByTimeRef.current.clear()
+      if (tooltipRef.current) tooltipRef.current.style.display = 'none'
+      return
+    }
 
-    const isUp = clean[clean.length - 1].close >= clean[0].close
+    const isUp = chartBars[chartBars.length - 1].close >= chartBars[0].close
     seriesRef.current.applyOptions({
       lineColor: isUp ? '#00ff41' : '#ff0040',
       topColor: isUp ? 'rgba(0,255,65,0.25)' : 'rgba(255,0,64,0.25)',
@@ -230,12 +230,8 @@ export default function CandlestickChart() {
       priceLineColor: isUp ? '#00ff41' : '#ff0040',
     })
 
-    seriesRef.current.setData(clean.map(b => ({ time: b.time, value: b.close })))
-    volumeSeriesRef.current?.setData(clean.map((b, i) => ({
-      time: b.time,
-      value: b.volume ?? 0,
-      color: i === 0 || b.close >= clean[i - 1].close ? 'rgba(0,255,65,0.5)' : 'rgba(255,0,64,0.5)',
-    })))
+    seriesRef.current.setData(chartBars.map(b => ({ time: b.time, value: b.close })))
+    volumeSeriesRef.current?.setData(volumePoints(chartBars))
 
     // News markers: match general market headlines against this symbol's
     // display name, then pin each match to its nearest trading day's bar.
@@ -246,7 +242,7 @@ export default function CandlestickChart() {
       : []
     const newsByTime = new Map<string, NewsItem>()
     for (const item of relevantNews) {
-      const barTime = nearestBarTime(clean, new Date(item.publishedAt).getTime())
+      const barTime = nearestBarTime(chartBars, new Date(item.publishedAt).getTime())
       if (barTime && !newsByTime.has(timeKey(barTime))) newsByTime.set(timeKey(barTime), item)
     }
     newsByTimeRef.current = newsByTime
@@ -261,10 +257,7 @@ export default function CandlestickChart() {
     )
 
     chartInstance.current?.timeScale().fitContent()
-  }, [displayData, news, newsMatchTerm])
-
-  // Use cleaned bars for header stats
-  const chartBars = cleanBars(displayData)
+  }, [chartBars, news, newsMatchTerm])
 
   const lastBar = chartBars[chartBars.length - 1]
   const firstBar = chartBars[0]
@@ -273,14 +266,16 @@ export default function CandlestickChart() {
     : 0
   const isUp = overallChange >= 0
   const chartQuality = chartBars[0]?.quality
-  const qualityLabel = chartQuality === 'demo' ? 'DEMO' : chartQuality === 'delayed' ? 'OPÓŹN.' : chartQuality === 'live' ? 'LIVE' : 'ŁADOWANIE'
+  const loadFailed = Boolean(error && chartBars.length === 0)
+  const qualityLabel = chartQuality === 'demo' ? 'DEMO' : chartQuality === 'delayed' ? 'OPÓŹN.' : chartQuality === 'live' ? 'LIVE'
+    : lastBar ? undefined : loadFailed ? 'BŁĄD' : data === undefined || isLoading ? 'ŁADOWANIE' : 'BRAK DANYCH'
   const assetLabel = selectedType === 'crypto' ? 'KRYPTO' : 'AKCJA'
 
   return (
     <TerminalCard
       title={`Wykres: ${selectedSymbol}`}
-      badge={`${assetLabel} · ${qualityLabel}`}
-      badgeColor={chartQuality === 'demo' || chartQuality === 'delayed' ? 'amber' : chartQuality === 'live' ? 'green' : 'muted'}
+      badge={qualityLabel ? `${assetLabel} · ${qualityLabel}` : assetLabel}
+      badgeColor={loadFailed ? 'red' : chartQuality === 'demo' || chartQuality === 'delayed' ? 'amber' : chartQuality === 'live' ? 'green' : 'muted'}
       className="h-full"
       action={
         <div className="flex gap-1">
@@ -323,14 +318,14 @@ export default function CandlestickChart() {
       )}
 
       <div className="relative flex-1 min-h-[200px]">
-        {(isLoading || clearing) && !displayData.length && (
+        {isLoading && !loadFailed && chartBars.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center text-[#333] text-xs z-10">
             <span className="blink text-[#00ff41] mr-2">█</span> Ładowanie wykresu...
           </div>
         )}
-        {!isLoading && !clearing && (data !== undefined || error) && chartBars.length === 0 && (
+        {(loadFailed || (!isLoading && data !== undefined && chartBars.length === 0)) && (
           <div className="absolute inset-0 flex items-center justify-center text-[#444] text-xs z-10">
-            {error ? '⚠ Błąd pobierania wykresu' : `Brak danych dla ${selectedSymbol}`}
+            {loadFailed ? '⚠ Błąd pobierania wykresu' : `Brak danych dla ${selectedSymbol}`}
           </div>
         )}
         <div ref={chartRef} className="w-full h-full" />

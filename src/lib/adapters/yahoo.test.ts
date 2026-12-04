@@ -36,12 +36,17 @@ describe('fetchYahooQuote', () => {
   })
 
   it('returns a quote built from the base-symbol response', async () => {
-    ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(jsonResponse(chartResult()))
+    ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(jsonResponse(chartResult({ meta: { regularMarketPrice: 100, chartPreviousClose: 90, currency: 'pln' } })))
     const quote = await fetchYahooQuote('PKN.WA')
     expect(quote?.price).toBe(100)
     expect(quote?.change24h).toBe(10) // 100 - 90
-    expect(quote?.currency).toBe('USD') // uppercased
+    expect(quote?.currency).toBe('PLN')
     expect(quote?.source).toBe('Yahoo Finance')
+  })
+
+  it('skips a quote when the response cannot confirm the currency', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse(chartResult({ meta: { regularMarketPrice: 100 } })))
+    await expect(fetchYahooQuote('PKN.WA')).resolves.toBeNull()
   })
 
   it('returns null when the base symbol already has a dot suffix and fails', async () => {
@@ -80,7 +85,7 @@ describe('fetchYahooQuote', () => {
 
   it('computes changePercent24h as 0 when previous close is not positive', async () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      jsonResponse(chartResult({ meta: { regularMarketPrice: 50, chartPreviousClose: 0 } }))
+      jsonResponse(chartResult({ meta: { regularMarketPrice: 50, chartPreviousClose: 0, currency: 'PLN' } }))
     )
     const quote = await fetchYahooQuote('PKN.WA')
     expect(quote?.changePercent24h).toBe(0)

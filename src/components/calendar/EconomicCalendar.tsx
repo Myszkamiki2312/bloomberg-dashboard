@@ -26,6 +26,22 @@ const COUNTRY_LABELS: Record<string, string> = {
   DE: 'Niemcy', JP: 'Japonia', CN: 'Chiny',
 }
 
+function parseCalendarValue(value?: string): number {
+  // Calendar values use a decimal comma, optional grouping spaces and units.
+  return Number.parseFloat((value ?? '').trim()
+    .replace(/^[€$£¥]/, '')
+    .replace(/(\d)\s+(?=\d)/g, '$1')
+    .replace('−', '-')
+    .replace(',', '.'))
+}
+
+function readingColor(event: EconomicEvent): string {
+  const actual = parseCalendarValue(event.actual)
+  const forecast = parseCalendarValue(event.forecast)
+  if (!Number.isFinite(actual) || !Number.isFinite(forecast) || actual === forecast) return 'text-[#c8c8c8]'
+  return actual > forecast ? 'text-[#00ff41]' : 'text-[#ff0040]'
+}
+
 export default function EconomicCalendar() {
   const [countryFilter, setCountryFilter] = useState('ALL')
   const [importanceFilter, setImportanceFilter] = useState<'all' | EconomicEvent['importance']>('all')
@@ -49,13 +65,15 @@ export default function EconomicCalendar() {
   sortedDays.forEach(([, day]) => day.sort((a, b) => a.time.localeCompare(b.time)))
   const hasDemoData = events.some(event => event.quality === 'demo')
   const hasDelayedData = events.some(event => event.quality === 'delayed')
-  const calendarBadge = hasDemoData ? 'DEMO' : hasDelayedData ? 'OPÓŹNIONE' : events.length ? 'BIEŻĄCE' : 'ŁADOWANIE'
+  const hasEvents = events.length > 0
+  const loadFailed = Boolean(error && !hasEvents)
+  const calendarBadge = loadFailed ? 'BŁĄD' : hasDemoData ? 'DEMO' : hasDelayedData ? 'OPÓŹNIONE' : hasEvents ? 'BIEŻĄCE' : 'ŁADOWANIE'
 
   return (
     <TerminalCard
       title="Kalendarz ekonomiczny"
       badge={calendarBadge}
-      badgeColor={hasDemoData || !events.length ? 'muted' : hasDelayedData ? 'amber' : 'cyan'}
+      badgeColor={loadFailed ? 'red' : hasDemoData || !hasEvents ? 'muted' : hasDelayedData ? 'amber' : 'cyan'}
       className="h-full"
     >
       <div className={clsx(
@@ -96,12 +114,16 @@ export default function EconomicCalendar() {
         ))}
         <span className="text-[#444] ml-auto">{visibleEvents.length}/{events.length}</span>
       </div>
-      {isLoading && events.length === 0 ? (
-        <SkeletonBlock rows={6} cols={3} />
-      ) : error ? (
-        <div className="flex items-center justify-center p-4 text-[10px] text-[#ff0040]">
-          ⚠ Błąd ładowania kalendarza
+      {error && (
+        <div role="status" className={clsx(
+          'px-3 py-2 text-[10px]',
+          hasEvents ? 'text-[#ffaa00]' : 'text-center text-[#ff0040]'
+        )}>
+          {hasEvents ? '⚠ Błąd odświeżania kalendarza · ostatnio pobrane wydarzenia' : '⚠ Błąd ładowania kalendarza'}
         </div>
+      )}
+      {loadFailed ? null : isLoading && !hasEvents ? (
+        <SkeletonBlock rows={6} cols={3} />
       ) : visibleEvents.length === 0 ? (
         <div className="p-3 text-[#555] text-[11px]">Brak wydarzeń dla wybranych filtrów.</div>
       ) : (
@@ -144,15 +166,7 @@ export default function EconomicCalendar() {
                         {hasActual && (
                           <span className="text-[#555]">
                             Odczyt:{' '}
-                            <span className={clsx(
-                              'font-bold',
-                              (() => {
-                                const a = parseFloat(event.actual ?? '')
-                                const f = parseFloat(event.forecast ?? '')
-                                if (!isNaN(a) && !isNaN(f)) return a > f ? 'text-[#00ff41]' : 'text-[#ff0040]'
-                                return 'text-[#c8c8c8]'
-                              })()
-                            )}>
+                            <span className={clsx('font-bold', readingColor(event))}>
                               {event.actual}
                             </span>
                           </span>

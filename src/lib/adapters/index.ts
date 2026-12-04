@@ -22,32 +22,26 @@ export async function getPrices(symbols: { symbol: string; type: 'stock' | 'cryp
   const stockSymbols = missing.filter(s => s.type === 'stock').map(s => s.symbol)
 
   const cryptoPromise = cryptoSymbols.length > 0
-    ? fetchCryptoPrices(cryptoSymbols).catch(() => mockPrices.filter(p => cryptoSymbols.includes(p.symbol)))
+    ? fetchCryptoPrices(cryptoSymbols).catch(() => [])
     : Promise.resolve<AssetPrice[]>([])
 
   const stockPromise = Promise.allSettled(
-    stockSymbols.map(async symbol => {
-      const price = (await fetchStockQuote(symbol)) ?? (await fetchYahooQuote(symbol))
-      return { symbol, price }
-    })
+    stockSymbols.map(async symbol =>
+      (await fetchStockQuote(symbol).catch(() => null)) ?? await fetchYahooQuote(symbol)
+    )
   )
 
   const [cryptoPrices, stockResults] = await Promise.all([cryptoPromise, stockPromise])
   const fallbackResults: AssetPrice[] = [...cryptoPrices]
 
-  for (let i = 0; i < stockResults.length; i++) {
-    const res = stockResults[i]
-    if (res.status === 'fulfilled' && res.value.price) {
-      fallbackResults.push(res.value.price)
-    } else {
-      const mock = mockPrices.find(p => p.symbol === stockSymbols[i])
-      if (mock) fallbackResults.push(mock)
-    }
+  for (const result of stockResults) {
+    if (result.status === 'fulfilled' && result.value) fallbackResults.push(result.value)
   }
 
   return symbols.flatMap(item => {
     const price = tradingViewPrices.find(candidate => candidate.symbol === item.symbol)
       ?? fallbackResults.find(candidate => candidate.symbol === item.symbol)
+      ?? mockPrices.find(candidate => candidate.symbol === item.symbol && candidate.type === item.type)
     return price ? [price] : []
   })
 }
@@ -62,7 +56,7 @@ export async function getOHLC(symbol: string, type: 'stock' | 'crypto', days = 9
       const data = await fetchCryptoOHLC(symbol, Math.min(days, 365), 'day')
       if (data.length > 0) return data
     } else {
-      const data = await fetchStockOHLC(symbol, days)
+      const data = await fetchStockOHLC(symbol, days).catch(() => [])
       if (data.length > 0) return data
 
       const yahooData = await fetchYahooOHLC(symbol, days)

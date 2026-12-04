@@ -50,6 +50,9 @@ export async function fetchYahooQuote(symbol: string): Promise<AssetPrice | null
 
     const { result: meta_result } = resolved
     const meta = meta_result.meta
+    const currency = typeof meta.currency === 'string' ? meta.currency.trim().toUpperCase() : ''
+    if (!currency) return null
+
     const quote = meta_result.indicators?.quote?.[0]
     const closes = quote?.close ?? []
 
@@ -67,7 +70,7 @@ export async function fetchYahooQuote(symbol: string): Promise<AssetPrice | null
       volume24h: meta.regularMarketVolume ?? 0,
       marketCap: 0,
       type: 'stock',
-      currency: typeof meta.currency === 'string' && meta.currency ? meta.currency.toUpperCase() : 'USD',
+      currency,
       lastUpdated: new Date().toISOString(),
       source: 'Yahoo Finance',
       quality: 'delayed',

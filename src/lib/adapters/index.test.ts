@@ -76,6 +76,17 @@ describe('getPrices', () => {
     expect(result).toEqual([price('BTC', { type: 'crypto' })]) // the mock entry
   })
 
+  it('fills only the missing assets in a partial CoinGecko response with demo prices', async () => {
+    const btc = price('BTC', { type: 'crypto', price: 50000, source: 'CoinGecko' })
+    const eth = price('ETH', { type: 'crypto', quality: 'demo' })
+    vi.mocked(getMockPrices).mockReturnValue([...MOCK_PRICES, eth])
+    vi.mocked(fetchCryptoPrices).mockResolvedValue([btc])
+
+    const result = await getPrices([{ symbol: 'ETH', type: 'crypto' }, { symbol: 'BTC', type: 'crypto' }])
+
+    expect(result).toEqual([eth, btc])
+  })
+
   it('fills a missing stock symbol from Finnhub first', async () => {
     vi.mocked(fetchStockQuote).mockResolvedValue(price('AAPL', { price: 199, source: 'Finnhub' }))
     const result = await getPrices([{ symbol: 'AAPL', type: 'stock' }])
@@ -88,6 +99,15 @@ describe('getPrices', () => {
     vi.mocked(fetchYahooQuote).mockResolvedValue(price('AAPL', { price: 198, source: 'Yahoo Finance' }))
     const result = await getPrices([{ symbol: 'AAPL', type: 'stock' }])
     expect(result[0].source).toBe('Yahoo Finance')
+  })
+
+  it('tries Yahoo with the same symbol when a Finnhub quote times out', async () => {
+    const yahoo = price('CDR.WA', { currency: 'PLN', source: 'Yahoo Finance' })
+    vi.mocked(fetchStockQuote).mockRejectedValue(new Error('timeout'))
+    vi.mocked(fetchYahooQuote).mockResolvedValue(yahoo)
+
+    expect(await getPrices([{ symbol: 'CDR.WA', type: 'stock' }])).toEqual([yahoo])
+    expect(fetchYahooQuote).toHaveBeenCalledWith('CDR.WA')
   })
 
   it('falls back to demo data when both Finnhub and Yahoo have nothing', async () => {
@@ -165,10 +185,12 @@ describe('getOHLC', () => {
     expect(bars).toEqual([bar('mock')])
   })
 
-  it('falls back to mock when a stock source throws', async () => {
+  it('tries Yahoo OHLC when Finnhub throws', async () => {
     vi.mocked(fetchStockOHLC).mockRejectedValue(new Error('boom'))
-    const bars = await getOHLC('AAPL', 'stock')
-    expect(bars).toEqual([bar('mock')])
+    vi.mocked(fetchYahooOHLC).mockResolvedValue([bar('2026-03-01')])
+
+    expect(await getOHLC('CDR.WA', 'stock')).toEqual([bar('2026-03-01')])
+    expect(fetchYahooOHLC).toHaveBeenCalledWith('CDR.WA', 90)
   })
 })
 

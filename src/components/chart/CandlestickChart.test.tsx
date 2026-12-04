@@ -1,0 +1,88 @@
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { SWRConfig } from 'swr'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { OHLCBar } from '@/types'
+import CandlestickChart from './CandlestickChart'
+
+const { areaData, volumeData } = vi.hoisted(() => ({ areaData: vi.fn(), volumeData: vi.fn() }))
+
+vi.mock('@/lib/store/useStore', () => ({
+  useStore: () => ({ selectedSymbol: 'BTC', selectedType: 'crypto', watchlist: [] }),
+}))
+
+vi.mock('lightweight-charts', () => ({
+  ColorType: { Solid: 'solid' },
+  CrosshairMode: { Normal: 0 },
+  createChart: () => ({
+    addAreaSeries: () => ({ setData: areaData, applyOptions: vi.fn(), setMarkers: vi.fn() }),
+    addHistogramSeries: () => ({ setData: volumeData, priceScale: () => ({ applyOptions: vi.fn() }) }),
+    subscribeCrosshairMove: vi.fn(),
+    timeScale: () => ({ fitContent: vi.fn() }),
+    remove: vi.fn(),
+  }),
+}))
+
+class ResizeObserverStub {
+  observe() {}
+  disconnect() {}
+}
+
+const candle: OHLCBar = { time: '2026-12-03', open: 100, close: 110, high: 120, low: 90, quality: 'live' }
+
+describe('CandlestickChart', () => {
+  const container = document.createElement('div')
+  let root: ReturnType<typeof createRoot>
+
+  async function renderChart(bars: OHLCBar[]) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('days=30')) return new Response(null, { status: 503 })
+      return Response.json(url.startsWith('/api/chart') ? bars : [])
+    }))
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>
+          <CandlestickChart />
+        </SWRConfig>
+      )
+    })
+    await vi.waitFor(() => expect(areaData).toHaveBeenLastCalledWith(bars.map(bar => ({ time: bar.time, value: bar.close }))))
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubGlobal('React', React)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    root = createRoot(container)
+  })
+
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  })
+
+  it('shows HTTP 503 after switching ranges and clears the old plots', async () => {
+    await renderChart([{ ...candle, volume: 5 }])
+    const month = [...container.querySelectorAll('button')].find(button => button.textContent === '1M')
+    expect(month).toBeDefined()
+    await act(async () => month?.click())
+
+    expect(container.textContent).toContain('Błąd pobierania wykresu')
+    expect(container.textContent).not.toContain('Ładowanie wykresu')
+    expect(areaData).toHaveBeenLastCalledWith([])
+    expect(volumeData).toHaveBeenLastCalledWith([])
+
+    const week = [...container.querySelectorAll('button')].find(button => button.textContent === '7D')
+    await act(async () => week?.click())
+    expect(container.textContent).not.toContain('Błąd pobierania wykresu')
+    expect(areaData).toHaveBeenLastCalledWith([{ time: candle.time, value: candle.close }])
+  })
+
+  it('omits missing volume while preserving a real zero', async () => {
+    const zero = { ...candle, time: '2026-12-04', volume: 0 }
+    await renderChart([candle, zero])
+
+    expect(volumeData).toHaveBeenLastCalledWith([expect.objectContaining({ time: zero.time, value: 0 })])
+  })
+})

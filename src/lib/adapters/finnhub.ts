@@ -16,11 +16,13 @@ export async function fetchStockQuote(symbol: string): Promise<AssetPrice | null
     fetch(`${BASE}/stock/profile2?symbol=${encodedSymbol}&token=${key}`, { next: { revalidate: 3600 }, signal: AbortSignal.timeout(6000) }),
   ])
 
-  if (!quoteRes.ok) return null
+  if (!quoteRes.ok || !profileRes.ok) return null
   const quote = await quoteRes.json()
-  const profile = profileRes.ok ? await profileRes.json() : {}
+  const profile = await profileRes.json()
+  const currency = typeof profile?.currency === 'string' ? profile.currency.trim().toUpperCase() : ''
 
-  if (!quote.c) return null
+  if (!quote.c || !/^[A-Z]{3}$/.test(currency)) return null
+  const quoteTime = new Date(Number.isFinite(quote.t) && quote.t > 0 ? quote.t * 1000 : NaN)
 
   return {
     symbol,
@@ -31,8 +33,8 @@ export async function fetchStockQuote(symbol: string): Promise<AssetPrice | null
     volume24h: quote.v ?? 0,
     marketCap: profile.marketCapitalization ? profile.marketCapitalization * 1e6 : 0,
     type: 'stock',
-    currency: typeof profile.currency === 'string' && profile.currency ? profile.currency.toUpperCase() : 'USD',
-    lastUpdated: new Date().toISOString(),
+    currency,
+    lastUpdated: Number.isFinite(quoteTime.getTime()) ? quoteTime.toISOString() : new Date().toISOString(),
     source: 'Finnhub',
     quality: 'live',
   }

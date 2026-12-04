@@ -24,13 +24,14 @@ describe('fetchStockQuote', () => {
   it('builds a quote by merging the quote and profile responses', async () => {
     vi.stubEnv('FINNHUB_KEY', 'test-key')
     ;(fetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
-      if (url.includes('/quote')) return jsonResponse({ c: 150, d: 2, dp: 1.35, v: 1_000_000 })
+      if (url.includes('/quote')) return jsonResponse({ c: 150, d: 2, dp: 1.35, v: 1_000_000, t: 1700000000 })
       return jsonResponse({ name: 'Apple Inc', marketCapitalization: 3_000_000, currency: 'usd' })
     })
     const quote = await fetchStockQuote('AAPL')
     expect(quote).toMatchObject({
       symbol: 'AAPL', name: 'Apple Inc', price: 150, change24h: 2, changePercent24h: 1.35,
       marketCap: 3_000_000 * 1e6, currency: 'USD', source: 'Finnhub', quality: 'live',
+      lastUpdated: '2023-11-14T22:13:20.000Z',
     })
   })
 
@@ -48,16 +49,13 @@ describe('fetchStockQuote', () => {
     expect(quote).toBeNull()
   })
 
-  it('falls back to defaults when the profile request fails', async () => {
+  it.each([jsonResponse({}, false), jsonResponse({ name: 'CD Projekt' })])('skips a quote when the profile cannot confirm currency', async profile => {
     vi.stubEnv('FINNHUB_KEY', 'test-key')
     ;(fetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
-      if (url.includes('/quote')) return jsonResponse({ c: 150, d: 2, dp: 1.35, v: 1_000_000 })
-      return jsonResponse({}, false)
+      if (url.includes('/quote')) return jsonResponse({ c: 150, t: 1700000000 })
+      return profile
     })
-    const quote = await fetchStockQuote('AAPL')
-    expect(quote?.name).toBe('AAPL')
-    expect(quote?.marketCap).toBe(0)
-    expect(quote?.currency).toBe('USD')
+    await expect(fetchStockQuote('CDR.WA')).resolves.toBeNull()
   })
 })
 

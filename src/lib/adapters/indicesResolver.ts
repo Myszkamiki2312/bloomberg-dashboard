@@ -2,7 +2,7 @@ import type { MarketIndex } from '@/types'
 
 export const INDICES = [
   { ticker: '^GSPC',    label: 'SPX',    name: 'S&P 500'  },
-  { ticker: '^IXIC',    label: 'NDX',    name: 'NASDAQ'   },
+  { ticker: '^NDX',     label: 'NDX',    name: 'Nasdaq-100' },
   { ticker: '^DJI',     label: 'DJI',    name: 'DJIA'     },
   { ticker: '^VIX',     label: 'VIX',    name: 'VIX'      },
   { ticker: 'USDPLN=X', label: 'USDPLN', name: 'USD/PLN'  },
@@ -38,7 +38,7 @@ export async function fetchQuote(ticker: string): Promise<{ price: number; prev:
 
 const FALLBACK: Record<string, { value: number; change: number; pct: number }> = {
   '^GSPC':    { value: 5840.3,  change:  18.4,  pct:  0.32 },
-  '^IXIC':    { value: 18950.6, change:  75.2,  pct:  0.40 },
+  '^NDX':     { value: 20000,   change:  80,    pct:  0.40 },
   '^DJI':     { value: 43250.8, change:  89.5,  pct:  0.21 },
   '^VIX':     { value: 18.40,   change:  -0.64, pct: -3.36 },
   'USDPLN=X': { value: 3.7850,  change:  -0.011,pct: -0.29 },
