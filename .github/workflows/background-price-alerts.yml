@@ -1,0 +1,29 @@
+name: Background price alerts
+
+on:
+  schedule:
+    - cron: '2-59/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: background-price-alerts
+  cancel-in-progress: false
+
+jobs:
+  check-prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      BACKGROUND_ALERTS_CRON_SECRET: ${{ secrets.BACKGROUND_ALERTS_CRON_SECRET }}
+    steps:
+      - name: Check the dashboard's active background alerts
+        if: env.BACKGROUND_ALERTS_CRON_SECRET != ''
+        run: |
+          curl --silent --show-error --fail --connect-timeout 10 --max-time 80 \
+            --request POST \
+            --header "Authorization: Bearer ${BACKGROUND_ALERTS_CRON_SECRET}" \
+            --output /dev/null \
+            --write-out 'Background alert check returned HTTP %{http_code}\n' \
+            'https://bloomberg-dashboard-rouge.vercel.app/api/background-alerts/check'

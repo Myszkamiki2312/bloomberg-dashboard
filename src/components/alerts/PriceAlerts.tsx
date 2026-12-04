@@ -7,9 +7,10 @@ import { formatPrice } from '@/lib/utils/formatters'
 import { displayWatchlistPrices, fetchWatchlistPrices, type WatchlistPricesError, watchlistPricesKey, watchlistPricesWarning } from '@/lib/utils/watchlistPrices'
 import type { AssetPrice, PriceAlert } from '@/types'
 import TerminalCard from '@/components/ui/TerminalCard'
+import BackgroundAlerts from './BackgroundAlerts'
 
 export default function PriceAlerts() {
-  const { alerts, addAlert, removeAlert, clearTriggeredAlerts, selectedSymbol, watchlist } = useStore()
+  const { alerts, addAlert, removeAlert, clearTriggeredAlerts, selectedSymbol, watchlist, backgroundAlertIds, pendingBackgroundAlertIds } = useStore()
   const [open, setOpen] = useState(false)
   const [symbol, setSymbol] = useState('')
   const [price, setPrice] = useState('')
@@ -55,6 +56,7 @@ export default function PriceAlerts() {
     >
       <div className="flex flex-col gap-0 overflow-auto">
         {pricesWarning && <div role="status" className="px-3 py-1 text-[9px] text-[#ffaa00]">⚠ {pricesWarning}</div>}
+        <BackgroundAlerts quoteCurrencies={quoteCurrencies} />
         {open && (
           <div className="border-b border-[#1c1c1c] p-3 flex flex-col gap-2">
             <div className="flex gap-2">
@@ -133,6 +135,7 @@ export default function PriceAlerts() {
                 currency={alert.currency ?? quoteCurrencies[alert.symbol]}
                 onRemove={removeAlert}
                 missingFromWatchlist={!watchlist.some(w => w.symbol === alert.symbol)}
+                background={backgroundAlertIds.includes(alert.id) ? 'active' : pendingBackgroundAlertIds.includes(alert.id) ? 'pending' : undefined}
               />
             ))}
           </div>
@@ -163,11 +166,13 @@ function AlertRow({
   alert,
   currency,
   onRemove,
+  background,
   missingFromWatchlist = false,
 }: {
   alert: PriceAlert
   currency?: string
   onRemove: (id: string) => void
+  background?: 'active' | 'pending'
   missingFromWatchlist?: boolean
 }) {
   return (
@@ -182,18 +187,22 @@ function AlertRow({
             {alert.direction === 'above' ? '▲' : '▼'}
           </span>
           <span className="text-[#c8c8c8]">{formatPrice(alert.targetPrice)}{currency ? ` ${currency}` : ''}</span>
+          {background && <span className="shrink-0 text-[9px] text-[#ffaa00]">{background === 'active' ? 'W TLE' : 'OCZEKUJE'}</span>}
           {alert.triggered && (
             <span className="text-[#ffaa00] text-[9px] border border-[#ffaa00] px-1">WYZWOLONY</span>
           )}
         </div>
         <button
           onClick={() => onRemove(alert.id)}
-          className="text-[#555] opacity-0 group-hover:opacity-100 hover:text-[#ff0040] transition-opacity text-[10px]"
+          disabled={!!background}
+          title={background ? 'Zatrzymaj alerty w tle lub potwierdź ich stan przed usunięciem.' : 'Usuń alert'}
+          aria-label={`Usuń alert ${alert.symbol}`}
+          className="text-[#555] opacity-0 group-hover:opacity-100 hover:text-[#ff0040] transition-opacity text-[10px] disabled:opacity-40"
         >
           ✕
         </button>
       </div>
-      {missingFromWatchlist && !alert.triggered && (
+      {missingFromWatchlist && !alert.triggered && !background && (
         <div className="text-[9px] text-[#ff6600] mt-0.5">
           ⚠ Dodaj {alert.symbol} do watchlisty by monitorować
         </div>

@@ -46,6 +46,32 @@ describe('useStore checkAlerts', () => {
     useStore.getState().checkAlerts({ BTC: 999 })
     expect(useStore.getState().alerts[0].triggered).toBe(false)
   })
+
+  it('leaves background alerts to the server and reconciles triggered IDs without a local notification', () => {
+    const original = useStore.getState()
+    const notify = Object.assign(vi.fn(), { permission: 'granted' })
+    vi.stubGlobal('Notification', notify)
+    try {
+      original.addAlert({ symbol: 'BTC', targetPrice: 100, currency: 'USD', direction: 'above', active: true })
+      const saved = useStore.getState().alerts[0]
+      original.holdBackgroundAlerts([saved.id])
+      original.checkAlerts({ BTC: 200 }, { BTC: 'USD' })
+      expect(useStore.getState().alerts[0]).toMatchObject({ active: true, triggered: false })
+
+      original.syncBackgroundAlerts([saved.id], [])
+      original.removeAlert(saved.id)
+      original.checkAlerts({ BTC: 200 }, { BTC: 'USD' })
+      expect(useStore.getState().alerts[0]).toMatchObject({ active: true, triggered: false })
+
+      original.syncBackgroundAlerts([], [saved.id])
+      original.replacePortfolioState({ watchlist: original.watchlist, alerts: [saved] })
+      expect(useStore.getState().alerts[0]).toMatchObject({ active: false, triggered: true })
+      expect(notify).not.toHaveBeenCalled()
+    } finally {
+      useStore.setState(original)
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('useStore alert management', () => {

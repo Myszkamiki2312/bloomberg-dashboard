@@ -258,6 +258,19 @@ cp .env.example .env.local
 
 Publiczny klucz `anon` może znajdować się w przeglądarce; ochronę danych zapewniają reguły RLS. Nie używaj w kliencie klucza `service_role`.
 
+### Alerty cenowe w tle
+
+Właściciel dashboardu może sparować jedno urządzenie w panelu **Alerty cenowe**. Zapisz tam aktywne alerty, które mają działać w tle. Po zmianie progów lub dodaniu alertów użyj ponownie zapisu. Na iPhonie otwórz dashboard dodany do ekranu początkowego i zaakceptuj powiadomienia.
+
+GitHub Actions wywołuje chroniony endpoint mniej więcej co 10 minut. Harmonogram i dostawa powiadomienia mogą mieć opóźnienie. Sprawdzanie pomija ceny demonstracyjne, nieprawidłowe, bez zgodnej waluty albo z czasem pobrania starszym niż 15 minut. Dostawca może publikować ceny z opóźnieniem, a ruch ceny między sprawdzeniami może zostać pominięty.
+
+Przy konfiguracji na własnym hostingu:
+
+1. Podłącz **prywatny** Vercel Blob do środowiska produkcyjnego. Otrzymasz `BLOB_READ_WRITE_TOKEN`.
+2. Wygeneruj parę kluczy VAPID i ustaw `BACKGROUND_ALERTS_VAPID_PUBLIC_KEY`, `BACKGROUND_ALERTS_VAPID_PRIVATE_KEY` i `BACKGROUND_ALERTS_VAPID_SUBJECT` po stronie serwera. Jako subject użyj publicznego adresu HTTPS dashboardu lub kontaktu `mailto:`.
+3. Ustaw dwa niezależne, losowe sekrety `BACKGROUND_ALERTS_OWNER_TOKEN` oraz `BACKGROUND_ALERTS_CRON_SECRET` na serwerze. Kod właściciela służy wyłącznie do parowania. Sekret harmonogramu dodaj także w **GitHub Actions → Secrets**. Zmień URL endpointu w [workflow](.github/workflows/background-price-alerts.yml), jeśli używasz innej domeny.
+4. Wdróż projekt i sprawdź ręczne uruchomienie workflow. Powiadomienia zaczną działać po sparowaniu urządzenia i zapisaniu alertów w dashboardzie.
+
 ---
 
 ## Deploy — Vercel

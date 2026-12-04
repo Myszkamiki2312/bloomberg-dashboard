@@ -80,6 +80,21 @@ self.addEventListener('fetch', event => {
   }
 })
 
+self.addEventListener('push', event => {
+  event.waitUntil((async () => {
+    let payload
+    try { payload = event.data?.json() } catch { /* Use the generic notification below. */ }
+    const title = typeof payload?.title === 'string' ? payload.title.trim().slice(0, 120) : ''
+    const body = typeof payload?.body === 'string' ? payload.body.trim().slice(0, 500) : ''
+    const tag = typeof payload?.tag === 'string' ? payload.tag.trim().slice(0, 128) : ''
+    await self.registration.showNotification(title || 'Bloomberg Dashboard', {
+      body: body || 'Otwórz dashboard, aby sprawdzić alerty cenowe.',
+      icon: '/icon-192.png',
+      ...(tag ? { tag } : {}),
+    })
+  })().catch(() => undefined))
+})
+
 self.addEventListener('notificationclick', event => {
   event.notification.close()
   event.waitUntil(self.clients.openWindow('/'))

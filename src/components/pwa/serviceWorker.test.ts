@@ -10,12 +10,16 @@ interface WorkerEvent {
   request?: { url: string; method: string; mode: string }
   respondWith?: (response: Promise<Response>) => void
   waitUntil: (work: Promise<unknown>) => void
+  data?: { json: () => unknown }
+  notification?: { close: () => void }
 }
 
 function setupWorker() {
   const listeners = new Map<string, (event: WorkerEvent) => void>()
   const stores = new Map<string, Map<string, Response>>()
   const fetch = vi.fn()
+  const showNotification = vi.fn()
+  const openWindow = vi.fn()
   const keyOf = (request: string | { url: string }) =>
     new URL(typeof request === 'string' ? request : request.url, origin).href
 
@@ -26,7 +30,8 @@ function setupWorker() {
     self: {
       location: { origin },
       addEventListener: (type: string, handler: (event: WorkerEvent) => void) => listeners.set(type, handler),
-      clients: { claim: vi.fn() },
+      clients: { claim: vi.fn(), openWindow },
+      registration: { showNotification },
       skipWaiting: vi.fn(),
     },
     caches: {
@@ -52,6 +57,8 @@ function setupWorker() {
   return {
     fetch,
     stores,
+    showNotification,
+    openWindow,
     async request(path: string, mode = 'same-origin'): Promise<Response> {
       let response: Promise<Response> | undefined
       const work: Promise<unknown>[] = []
@@ -69,6 +76,13 @@ function setupWorker() {
       const work: Promise<unknown>[] = []
       listeners.get(type)?.({ waitUntil: promise => { work.push(promise) } })
       await Promise.all(work)
+    },
+    async notification(type: 'push' | 'notificationclick', data?: { json: () => unknown }) {
+      const work: Promise<unknown>[] = []
+      const close = vi.fn()
+      listeners.get(type)?.({ notification: { close }, data, waitUntil: promise => { work.push(promise) } })
+      await Promise.all(work)
+      return close
     },
   }
 }
@@ -141,4 +155,22 @@ it('drops the old shell cache and leaves unrelated application caches intact', a
   expect(worker.stores.has('bloomberg-dashboard-shell-v1')).toBe(false)
   expect(worker.stores.has('another-cache')).toBe(true)
   expect(await (await worker.request(path)).text()).toBe('Fresh')
+})
+
+it('shows a delivered alert and opens only the dashboard when it is tapped', async () => {
+  const worker = setupWorker()
+  await worker.notification('push', { json: () => ({ title: 'Alert BTC', body: 'Cena osiągnęła próg', tag: 'btc-id', url: 'https://other.example/' }) })
+  expect(worker.showNotification).toHaveBeenCalledWith('Alert BTC', { body: 'Cena osiągnęła próg', tag: 'btc-id', icon: '/icon-192.png' })
+  const close = await worker.notification('notificationclick')
+  expect(close).toHaveBeenCalledOnce()
+  expect(worker.openWindow).toHaveBeenCalledWith('/')
+})
+
+it('uses a neutral visible notification for a malformed payload', async () => {
+  const worker = setupWorker()
+  await worker.notification('push', { json: () => { throw new Error('Bad payload') } })
+  expect(worker.showNotification).toHaveBeenCalledWith('Bloomberg Dashboard', {
+    body: 'Otwórz dashboard, aby sprawdzić alerty cenowe.',
+    icon: '/icon-192.png',
+  })
 })

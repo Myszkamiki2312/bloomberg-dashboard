@@ -19,6 +19,9 @@ interface AppStore {
   selectedSymbol: string
   selectedType: 'stock' | 'crypto'
   alerts: PriceAlert[]
+  backgroundAlertIds: string[]
+  pendingBackgroundAlertIds: string[]
+  backgroundTriggeredIds: string[]
   baseCurrency: PortfolioCurrency
 
   setSelectedSymbol: (symbol: string, type: 'stock' | 'crypto') => void
@@ -35,7 +38,16 @@ interface AppStore {
   removeAlert: (id: string) => void
   clearTriggeredAlerts: () => void
   triggerAlert: (id: string) => void
+  holdBackgroundAlerts: (ids: string[]) => void
+  releaseBackgroundAlerts: (ids: string[]) => void
+  syncBackgroundAlerts: (activeIds: string[], triggeredIds: string[]) => void
   checkAlerts: (prices: Record<string, number>, currencies?: Record<string, string>) => void
+}
+
+function markBackgroundTriggers(alerts: PriceAlert[], triggeredIds: string[]): PriceAlert[] {
+  const triggered = new Set(triggeredIds)
+  if (!alerts.some(alert => triggered.has(alert.id) && (alert.active || !alert.triggered))) return alerts
+  return alerts.map(alert => triggered.has(alert.id) ? { ...alert, active: false, triggered: true } : alert)
 }
 
 export const useStore = create<AppStore>()(
@@ -45,6 +57,9 @@ export const useStore = create<AppStore>()(
       selectedSymbol: 'BTC',
       selectedType: 'crypto',
       alerts: [],
+      backgroundAlertIds: [],
+      pendingBackgroundAlertIds: [],
+      backgroundTriggeredIds: [],
       baseCurrency: 'PLN',
 
       setSelectedSymbol: (symbol, type) => set({ selectedSymbol: symbol, selectedType: type }),
@@ -80,7 +95,7 @@ export const useStore = create<AppStore>()(
         const first = imported.watchlist[0]
         return {
           watchlist: imported.watchlist,
-          alerts: imported.alerts ?? state.alerts,
+          alerts: markBackgroundTriggers(imported.alerts ?? state.alerts, state.backgroundTriggeredIds),
           baseCurrency: imported.baseCurrency ?? state.baseCurrency,
           ...(!selectedStillExists && first
             ? { selectedSymbol: first.symbol, selectedType: first.type }
@@ -101,7 +116,8 @@ export const useStore = create<AppStore>()(
           ],
         })),
 
-      removeAlert: id => set(s => ({ alerts: s.alerts.filter(a => a.id !== id) })),
+      removeAlert: id => set(s => s.backgroundAlertIds.includes(id) || s.pendingBackgroundAlertIds.includes(id)
+        ? s : { alerts: s.alerts.filter(a => a.id !== id) }),
 
       clearTriggeredAlerts: () => set(s => ({ alerts: s.alerts.filter(a => !a.triggered) })),
 
@@ -110,14 +126,33 @@ export const useStore = create<AppStore>()(
           alerts: s.alerts.map(a => (a.id === id ? { ...a, triggered: true, active: false } : a)),
         })),
 
+      holdBackgroundAlerts: ids => set(state => ({
+        pendingBackgroundAlertIds: [...new Set([...state.pendingBackgroundAlertIds, ...ids.filter(id => !state.backgroundAlertIds.includes(id))])],
+      })),
+
+      releaseBackgroundAlerts: ids => set(state => ({
+        pendingBackgroundAlertIds: state.pendingBackgroundAlertIds.filter(id => !ids.includes(id)),
+      })),
+
+      syncBackgroundAlerts: (activeIds, triggeredIds) => set(state => {
+        const backgroundTriggeredIds = [...new Set([...state.backgroundTriggeredIds, ...triggeredIds])]
+        return {
+          backgroundAlertIds: activeIds.filter(id => !backgroundTriggeredIds.includes(id)),
+          pendingBackgroundAlertIds: [],
+          backgroundTriggeredIds,
+          alerts: markBackgroundTriggers(state.alerts, backgroundTriggeredIds),
+        }
+      }),
+
       checkAlerts: (prices, currencies) => {
-        const { alerts, triggerAlert } = get()
+        const { alerts, triggerAlert, backgroundAlertIds, pendingBackgroundAlertIds } = get()
+        const managed = new Set([...backgroundAlertIds, ...pendingBackgroundAlertIds])
 
         // Collect all triggered alert notifications first, then request permission once
         const pendingNotifications: { title: string; body: string }[] = []
 
         alerts
-          .filter(a => a.active && !a.triggered)
+          .filter(a => a.active && !a.triggered && !managed.has(a.id))
           .forEach(alert => {
             const price = prices[alert.symbol]
             const currency = currencies?.[alert.symbol]
@@ -165,6 +200,9 @@ export const useStore = create<AppStore>()(
       partialize: state => ({
         watchlist: state.watchlist,
         alerts: state.alerts,
+        backgroundAlertIds: state.backgroundAlertIds,
+        pendingBackgroundAlertIds: state.pendingBackgroundAlertIds,
+        backgroundTriggeredIds: state.backgroundTriggeredIds,
         selectedSymbol: state.selectedSymbol,
         selectedType: state.selectedType,
         baseCurrency: state.baseCurrency,
