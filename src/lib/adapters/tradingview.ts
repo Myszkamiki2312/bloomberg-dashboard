@@ -201,6 +201,7 @@ function sourceLabel(quote: ParsedQuote): string {
 }
 
 function normalizedCurrency(currency: string): string {
+  if (currency === 'GBp') return 'GBX'
   const normalized = currency.toUpperCase()
   if (['USDT', 'USDC', 'BUSD'].includes(normalized)) return 'USD'
   return normalized

@@ -91,16 +91,16 @@ describe('fetchYahooQuote', () => {
     expect(quote?.changePercent24h).toBe(0)
   })
 
-  it('converts a pence quote and its chart to pounds without changing percentage returns', async () => {
+  it('keeps pence quotes and chart prices in the same unit used by TradingView', async () => {
     vi.mocked(fetch).mockResolvedValue(jsonResponse(chartResult({
       meta: { regularMarketPrice: 105.7, currency: 'GBp', chartPreviousClose: 90 },
     })))
     const quote = await fetchYahooQuote('VOD.L')
     const bars = await fetchYahooOHLC('VOD.L', 30)
-    expect(quote).toMatchObject({ price: 1.057, currency: 'GBP' })
-    expect(quote?.change24h).toBeCloseTo(0.077)
+    expect(quote).toMatchObject({ price: 105.7, currency: 'GBX' })
+    expect(quote?.change24h).toBeCloseTo(7.7)
     expect(quote?.changePercent24h).toBeCloseTo((105.7 / 98 - 1) * 100)
-    expect(bars[0]).toMatchObject({ open: 0.95, high: 1.01, low: 0.9, close: 0.98, volume: 500 })
+    expect(bars[0]).toMatchObject({ open: 95, high: 101, low: 90, close: 98, volume: 500 })
   })
 })
 

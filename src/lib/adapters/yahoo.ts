@@ -76,10 +76,6 @@ export function previousYahooClose(chart: YahooChart, current: number): number {
   return meta?.previousClose ?? meta?.chartPreviousClose ?? current
 }
 
-function isPence(currency?: string): boolean {
-  return currency === 'GBp' || currency?.toUpperCase() === 'GBX'
-}
-
 export async function fetchYahooQuote(symbol: string): Promise<AssetPrice | null> {
   try {
     const resolved = await resolveYahooTicker(symbol, 'interval=1d&range=2d')
@@ -91,11 +87,10 @@ export async function fetchYahooQuote(symbol: string): Promise<AssetPrice | null
     const rawPrice = meta?.regularMarketPrice
     if (!rawCurrency || !rawPrice) return null
 
-    const pence = isPence(rawCurrency)
-    const currency = pence ? 'GBP' : rawCurrency.toUpperCase()
-    const divisor = pence ? 100 : 1
-    const current = rawPrice / divisor
-    const prev = previousYahooClose(result, rawPrice) / divisor
+    // Match TradingView's GBX for sterling quotes expressed in pence.
+    const currency = rawCurrency === 'GBp' ? 'GBX' : rawCurrency.toUpperCase()
+    const current = rawPrice
+    const prev = previousYahooClose(result, current)
     const change = current - prev
     const changePct = prev > 0 ? (change / prev) * 100 : 0
 
@@ -127,7 +122,6 @@ export async function fetchYahooOHLC(symbol: string, days = 90): Promise<OHLCBar
     const { result } = resolved
     const timestamps: number[] = result.timestamp ?? []
     const quote = result.indicators?.quote?.[0] ?? {}
-    const divisor = isPence(result.meta?.currency?.trim()) ? 100 : 1
 
     return timestamps
       .map((ts, i) => {
@@ -136,10 +130,10 @@ export async function fetchYahooOHLC(symbol: string, days = 90): Promise<OHLCBar
         if (!isFinite(ms)) return null
         return {
           time: new Date(ms).toISOString().split('T')[0],
-          open:  (quote.open?.[i]  ?? 0) / divisor,
-          high:  (quote.high?.[i]  ?? 0) / divisor,
-          low:   (quote.low?.[i]   ?? 0) / divisor,
-          close: (quote.close?.[i] ?? 0) / divisor,
+          open:   quote.open?.[i]   ?? 0,
+          high:   quote.high?.[i]   ?? 0,
+          low:    quote.low?.[i]    ?? 0,
+          close:  quote.close?.[i]  ?? 0,
           volume: quote.volume?.[i] ?? 0,
           source: 'Yahoo Finance',
           quality: 'delayed' as const,
