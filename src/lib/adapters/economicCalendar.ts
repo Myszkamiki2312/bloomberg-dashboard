@@ -88,6 +88,12 @@ function warsawDateParts(date: Date): { date: string; time: string } {
   }
 }
 
+function warsawMidnight(utcDay: Date): number {
+  // UTC midnight is after the local midnight and before Warsaw's DST change.
+  const [hours, minutes] = warsawDateParts(utcDay).time.split(':').map(Number)
+  return utcDay.getTime() - (hours * 60 + minutes) * 60_000
+}
+
 function formatValue(
   value: string | number | null | undefined,
   unit?: string | null,
@@ -137,11 +143,12 @@ function parseEvent(event: TradingViewCalendarEvent): EconomicEvent | null {
 export async function fetchEconomicCalendar(days = 7): Promise<EconomicEvent[]> {
   if (!ENABLED) return []
 
-  const from = new Date()
-  from.setUTCHours(0, 0, 0, 0)
-  const to = new Date(from)
-  to.setUTCDate(to.getUTCDate() + Math.max(1, Math.min(days, 14)))
-  to.setUTCHours(23, 59, 59, 999)
+  const todayInWarsaw = warsawDateParts(new Date()).date
+  const firstDay = new Date(`${todayInWarsaw}T00:00:00Z`)
+  const dayAfterLast = new Date(firstDay)
+  dayAfterLast.setUTCDate(dayAfterLast.getUTCDate() + Math.max(1, Math.min(days, 14)) + 1)
+  const from = new Date(warsawMidnight(firstDay))
+  const to = new Date(warsawMidnight(dayAfterLast) - 1)
 
   const url = new URL(CALENDAR_URL)
   url.searchParams.set('from', from.toISOString())

@@ -25,6 +25,7 @@ describe('fetchEconomicCalendar', () => {
     vi.stubGlobal('fetch', vi.fn())
   })
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -150,6 +151,32 @@ describe('fetchEconomicCalendar', () => {
     const to = new Date(calledUrl.searchParams.get('to')!)
     const spanDays = Math.round((to.getTime() - from.getTime()) / 86_400_000)
     expect(spanDays).toBe(15) // 14 full days + the to-day's 23:59:59.999 end
+  })
+
+  it.each([
+    ['midnight in winter', '2026-01-03T23:30:00Z', '2026-01-04', '2026-01-03T23:00:00.000Z', '2026-01-05T22:59:59.999Z'],
+    ['start of summer time', '2026-03-29T10:00:00Z', '2026-03-29', '2026-03-28T23:00:00.000Z', '2026-03-30T21:59:59.999Z'],
+    ['end of summer time', '2026-10-25T10:00:00Z', '2026-10-25', '2026-10-24T22:00:00.000Z', '2026-10-26T22:59:59.999Z'],
+  ])('requests inclusive Warsaw calendar dates at %s', async (_label, now, date, expectedFrom, expectedTo) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(now))
+    const mockFetch = vi.mocked(fetch)
+    const eventTime = new Date(Date.parse(expectedFrom) + 30 * 60_000).toISOString()
+    mockFetch.mockImplementation(async input => {
+      const { searchParams } = new URL(String(input))
+      const from = searchParams.get('from')!
+      const to = searchParams.get('to')!
+      const result = eventTime >= from && eventTime <= to
+        ? [tvEvent({ country: 'PL', date: eventTime })]
+        : []
+      return jsonResponse({ status: 'ok', result })
+    })
+
+    const events = await fetchEconomicCalendar(1)
+    const { searchParams } = mockFetch.mock.calls[0][0] as URL
+    expect(searchParams.get('from')).toBe(expectedFrom)
+    expect(searchParams.get('to')).toBe(expectedTo)
+    expect(events).toMatchObject([{ country: 'PL', date, time: '00:30' }])
   })
 })
 

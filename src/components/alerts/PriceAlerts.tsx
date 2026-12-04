@@ -4,15 +4,9 @@ import useSWR from 'swr'
 import { clsx } from 'clsx'
 import { useStore } from '@/lib/store/useStore'
 import { formatPrice } from '@/lib/utils/formatters'
-import { watchlistPricesKey } from '@/lib/utils/watchlistPrices'
+import { displayWatchlistPrices, fetchWatchlistPrices, type WatchlistPricesError, watchlistPricesKey, watchlistPricesWarning } from '@/lib/utils/watchlistPrices'
 import type { AssetPrice, PriceAlert } from '@/types'
 import TerminalCard from '@/components/ui/TerminalCard'
-
-const fetchPrices = async (url: string): Promise<AssetPrice[]> => {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return response.json()
-}
 
 export default function PriceAlerts() {
   const { alerts, addAlert, removeAlert, clearTriggeredAlerts, selectedSymbol, watchlist } = useStore()
@@ -21,9 +15,11 @@ export default function PriceAlerts() {
   const [price, setPrice] = useState('')
   const [direction, setDirection] = useState<'above' | 'below'>('above')
   const [error, setError] = useState<string | null>(null)
-  const { data: quotes = [] } = useSWR<AssetPrice[]>(watchlistPricesKey(watchlist), fetchPrices, {
+  const { data: cachedQuotes, error: pricesError } = useSWR<AssetPrice[], WatchlistPricesError>(watchlistPricesKey(watchlist), fetchWatchlistPrices, {
     revalidateOnFocus: false,
   })
+  const quotes = displayWatchlistPrices(cachedQuotes, pricesError)
+  const pricesWarning = watchlistPricesWarning(pricesError)
   const quoteCurrencies = Object.fromEntries(quotes.filter(quote => quote.quality !== 'demo').map(quote => [quote.symbol, quote.currency]))
   const cleanSymbol = symbol.trim().replace(/[^A-Z0-9.\-]/gi, '').toUpperCase().slice(0, 12)
   const currency = quoteCurrencies[cleanSymbol]
@@ -58,6 +54,7 @@ export default function PriceAlerts() {
       }
     >
       <div className="flex flex-col gap-0 overflow-auto">
+        {pricesWarning && <div role="status" className="px-3 py-1 text-[9px] text-[#ffaa00]">⚠ {pricesWarning}</div>}
         {open && (
           <div className="border-b border-[#1c1c1c] p-3 flex flex-col gap-2">
             <div className="flex gap-2">

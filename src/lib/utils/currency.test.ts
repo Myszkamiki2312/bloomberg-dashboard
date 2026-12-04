@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildFxRates, convertMoney, convertPlnToBase, isPortfolioCurrency } from './currency'
+import { buildFxRates, convertMoney, convertPlnToBase, isPortfolioCurrency, isQuoteCurrency } from './currency'
 import type { MarketIndex } from '@/types'
 
 const idx = (symbol: string, value: number): MarketIndex => ({
@@ -74,6 +74,25 @@ describe('buildFxRates', () => {
   it('ignores unrelated index symbols', () => {
     const rates = buildFxRates([idx('SPX', 5000), idx('USDPLN', 4)])
     expect(rates).toEqual({ PLN: 1, USD: 4 })
+  })
+
+  it('converts pounds and pence using the same actual GBP/PLN rate', () => {
+    const rates = buildFxRates([idx('GBPPLN', 5.3)])
+    expect(rates.GBP).toBe(5.3)
+    expect(rates.GBX).toBeCloseTo(0.053)
+    expect(convertMoney(100, 'GBX', 'PLN', rates)).toBeCloseTo(5.3)
+    expect(convertMoney(1, 'GBP', 'PLN', rates)).toBeCloseTo(5.3)
+    expect(isQuoteCurrency('GBX')).toBe(true)
+    expect(isPortfolioCurrency('GBP')).toBe(false)
+  })
+
+  it('does not use demo rates for portfolio conversion', () => {
+    const rates = buildFxRates([
+      { ...idx('GBPPLN', 5.3), quality: 'demo' },
+      { ...idx('USDPLN', 4.0), quality: 'demo' },
+      idx('EURUSD', 1.1),
+    ])
+    expect(rates).toEqual({ PLN: 1 })
   })
 })
 

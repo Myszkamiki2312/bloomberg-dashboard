@@ -88,14 +88,18 @@ describe('parsePortfolioBackup', () => {
     expect(result.alerts).toHaveLength(1)
   })
 
-  it('caps watchlist size at 100 entries instead of accepting an unbounded import', () => {
-    const watchlist = Array.from({ length: 150 }, (_, i) => ({
+  it('restores every symbol and alert from a large dashboard export', () => {
+    const watchlist: WatchlistEntry[] = Array.from({ length: 120 }, (_, i) => ({
       symbol: `SYM${i}`,
       name: `Symbol ${i}`,
       type: 'stock',
     }))
-    const result = parsePortfolioBackup({ watchlist })
-    expect(result.watchlist.length).toBeLessThanOrEqual(100)
+    const alerts: PriceAlert[] = Array.from({ length: 220 }, (_, i) => ({
+      id: `alert-${i}`, symbol: 'SYM119', targetPrice: 100 + i, currency: 'USD', direction: 'above',
+      active: true, triggered: false, createdAt: '2026-12-04T00:00:00.000Z',
+    }))
+    const backup = createPortfolioBackup(watchlist, alerts, 'EUR')
+    expect(parsePortfolioBackup(JSON.parse(JSON.stringify(backup)))).toEqual(backup)
   })
 
   it('truncates an over-long symbol to 12 characters and name to 100', () => {
@@ -129,17 +133,6 @@ describe('parsePortfolioBackup', () => {
       watchlist: ['not-an-object', null, { symbol: 'AAPL', name: 'Apple', type: 'stock' }],
     })
     expect(result.watchlist).toHaveLength(1)
-  })
-
-  it('caps alerts at 200 entries', () => {
-    const alerts = Array.from({ length: 250 }, (_, i) => ({
-      symbol: 'AAPL', targetPrice: 100 + i, direction: 'above',
-    }))
-    const result = parsePortfolioBackup({
-      watchlist: [{ symbol: 'AAPL', name: 'Apple', type: 'stock' }],
-      alerts,
-    })
-    expect(result.alerts.length).toBeLessThanOrEqual(200)
   })
 
   it('generates a fallback id and createdAt for an alert missing them', () => {

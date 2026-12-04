@@ -49,6 +49,10 @@ function normalizedTitle(value: string): string {
   return value.toLocaleLowerCase('pl-PL').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 }
 
+function newestFirst(a: NewsItem, b: NewsItem): number {
+  return b.publishedAt.localeCompare(a.publishedAt)
+}
+
 async function parseRSSFeed(feed: FeedConfig): Promise<NewsItem[]> {
   const res = await fetch(feed.url, {
     headers: { 'User-Agent': 'Mozilla/5.0 Bloomberg-Dashboard/1.0' },
@@ -62,7 +66,6 @@ async function parseRSSFeed(feed: FeedConfig): Promise<NewsItem[]> {
   const itemMatches = xml.matchAll(/<item>([\s\S]*?)<\/item>/g)
 
   for (const match of itemMatches) {
-    if (items.length >= 12) break
     const block = match[1]
 
     const title =
@@ -105,7 +108,7 @@ async function parseRSSFeed(feed: FeedConfig): Promise<NewsItem[]> {
     })
   }
 
-  return items
+  return items.sort(newestFirst).slice(0, 12)
 }
 
 export async function GET() {
@@ -131,7 +134,7 @@ export async function GET() {
   }
 
   // Prefer Polish, fill remainder with English if needed
-  const combined = [...plNews, ...enNews]
+  const combined = [...plNews.sort(newestFirst), ...enNews.sort(newestFirst)]
 
   if (combined.length === 0) {
     return NextResponse.json(getMockNews(), {

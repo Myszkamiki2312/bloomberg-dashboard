@@ -45,16 +45,33 @@ describe('fetchCryptoPrices', () => {
 
   it('handles a -100% change without dividing by zero', async () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      jsonResponse({ bitcoin: { usd: 0, usd_24h_change: -100 } })
+      jsonResponse({ bitcoin: { usd: 0.0001, usd_24h_change: -100 } })
     )
     const result = await fetchCryptoPrices(['BTC'])
-    expect(result[0].change24h).toBe(0)
+    expect(result).toMatchObject([{ price: 0.0001, change24h: 0, changePercent24h: -100 }])
   })
 
   it('skips a requested symbol missing from the response payload', async () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(jsonResponse({}))
     const result = await fetchCryptoPrices(['BTC'])
     expect(result).toEqual([])
+  })
+
+  it('keeps only finite positive USD prices in a mixed response', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({
+      bitcoin: { usd: 50_000 },
+      ethereum: { usd: null },
+      solana: { usd_24h_change: 3 },
+      ripple: { usd: 0 },
+      binancecoin: { usd: -1 },
+      cardano: { usd: Infinity },
+      avalanche: { usd: NaN },
+      polkadot: { usd: '7' },
+      chainlink: { usd: 12 },
+    }))
+
+    await expect(fetchCryptoPrices(['BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'ADA', 'AVAX', 'DOT', 'LINK']))
+      .resolves.toMatchObject([{ symbol: 'BTC', price: 50_000 }, { symbol: 'LINK', price: 12 }])
   })
 
   it('throws when the HTTP response is not ok', async () => {

@@ -8,6 +8,7 @@ export const INDICES = [
   { ticker: '^VIX',     label: 'VIX',    name: 'VIX'      },
   { ticker: 'USDPLN=X', label: 'USDPLN', name: 'USD/PLN'  },
   { ticker: 'EURPLN=X', label: 'EURPLN', name: 'EUR/PLN'  },
+  { ticker: 'GBPPLN=X', label: 'GBPPLN', name: 'GBP/PLN'  },
   { ticker: 'EURUSD=X', label: 'EURUSD', name: 'EUR/USD'  },
   { ticker: 'GC=F',     label: 'GOLD',   name: 'GOLD'     },
   { ticker: 'CL=F',     label: 'OIL',    name: 'WTI/bbl'  },

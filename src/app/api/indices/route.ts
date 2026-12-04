@@ -16,7 +16,7 @@ export async function GET() {
 
   const output: MarketIndex[] = INDICES.map((idx, i) =>
     resolveIndexValue(idx, tradingViewMap.get(idx.label), results[i], lastUpdated)
-  )
+  ).filter(index => index.symbol !== 'GBPPLN' || index.quality !== 'demo')
 
   const demoCount = output.filter(o => o.quality === 'demo').length
   if (demoCount > 0) {

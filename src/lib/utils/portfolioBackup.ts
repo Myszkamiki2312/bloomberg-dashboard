@@ -19,7 +19,7 @@ function parseWatchlist(value: unknown): WatchlistEntry[] {
   if (!Array.isArray(value)) throw new Error('Plik nie zawiera prawidłowej watchlisty')
   const seen = new Set<string>()
 
-  const entries = value.slice(0, 100).flatMap<WatchlistEntry>(item => {
+  const entries = value.flatMap<WatchlistEntry>(item => {
     if (typeof item !== 'object' || item === null) return []
     const raw = item as Record<string, unknown>
     const symbol = String(raw.symbol ?? '').replace(/[^A-Z0-9.\-]/gi, '').toUpperCase().slice(0, 12)
@@ -46,7 +46,7 @@ function parseWatchlist(value: unknown): WatchlistEntry[] {
 
 function parseAlerts(value: unknown): PriceAlert[] {
   if (!Array.isArray(value)) return []
-  return value.slice(0, 200).flatMap((item, index) => {
+  return value.flatMap((item, index) => {
     if (typeof item !== 'object' || item === null) return []
     const raw = item as Record<string, unknown>
     const symbol = String(raw.symbol ?? '').replace(/[^A-Z0-9.\-]/gi, '').toUpperCase().slice(0, 12)

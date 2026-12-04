@@ -2,24 +2,26 @@
 import useSWR from 'swr'
 import { clsx } from 'clsx'
 import { formatPrice, formatPercent } from '@/lib/utils/formatters'
+import { displayWatchlistPrices, fetchWatchlistPrices, type WatchlistPricesError, watchlistPricesKey, watchlistPricesWarning } from '@/lib/utils/watchlistPrices'
 import type { AssetPrice } from '@/types'
 import { useStore } from '@/lib/store/useStore'
 
-const fetcher = (url: string) => fetch(url).then(r => r.json())
-
 export default function Ticker() {
   const watchlist = useStore(s => s.watchlist)
-  const symbolsParam = watchlist.map(w => `${w.symbol}:${w.type}`).join(',')
 
-  const { data: prices = [] } = useSWR<AssetPrice[]>(
-    watchlist.length ? `/api/prices?symbols=${symbolsParam}` : null,
-    fetcher,
+  const { data, error, isLoading } = useSWR<AssetPrice[], WatchlistPricesError>(
+    watchlistPricesKey(watchlist),
+    fetchWatchlistPrices,
     { refreshInterval: 30000, revalidateOnFocus: false }
   )
+  const prices = displayWatchlistPrices(data, error)
+  const pricesWarning = watchlistPricesWarning(error)
 
   if (!prices.length) return (
-    <div className="bg-black border-b border-[#1c1c1c] shrink-0 flex items-center px-3 text-[10px] text-[#444]" style={{ height: 22 }}>
-      <span className="blink text-[#00ff41] mr-2">█</span> Wczytywanie danych rynkowych...
+    <div role="status" className="bg-black border-b border-[#1c1c1c] shrink-0 flex items-center px-3 text-[10px] text-[#444]" style={{ height: 22 }}>
+      {pricesWarning ? <span className="text-[#ff0040]">⚠ {pricesWarning}</span> : isLoading ? (
+        <><span className="blink text-[#00ff41] mr-2">█</span> Wczytywanie danych rynkowych...</>
+      ) : 'Brak notowań'}
     </div>
   )
 
@@ -30,14 +32,16 @@ export default function Ticker() {
 
   return (
     <div
-      className="bg-black border-b border-[#1c1c1c] shrink-0 overflow-hidden relative"
+      className="bg-black border-b border-[#1c1c1c] shrink-0 flex items-center overflow-hidden"
       style={{ height: 22 }}
     >
-      {/* Fade edges */}
-      <div className="absolute left-0 top-0 bottom-0 w-8 z-10 pointer-events-none"
-           style={{ background: 'linear-gradient(to right, #080808, transparent)' }} />
-      <div className="absolute right-0 top-0 bottom-0 w-8 z-10 pointer-events-none"
-           style={{ background: 'linear-gradient(to left, #080808, transparent)' }} />
+      {pricesWarning && <span role="status" className="shrink-0 px-3 text-[9px] text-[#ffaa00]">⚠ {pricesWarning}</span>}
+      <div className="relative h-full min-w-0 flex-1 overflow-hidden">
+        {/* Fade edges */}
+        <div className="absolute left-0 top-0 bottom-0 w-8 z-10 pointer-events-none"
+             style={{ background: 'linear-gradient(to right, #080808, transparent)' }} />
+        <div className="absolute right-0 top-0 bottom-0 w-8 z-10 pointer-events-none"
+             style={{ background: 'linear-gradient(to left, #080808, transparent)' }} />
 
       <div className="ticker-inner h-full items-center gap-0 text-[10px]" style={{ animationDuration: animDuration }}>
         {items.map((p, i) => (
@@ -60,6 +64,7 @@ export default function Ticker() {
             </span>
           </span>
         ))}
+      </div>
       </div>
     </div>
   )

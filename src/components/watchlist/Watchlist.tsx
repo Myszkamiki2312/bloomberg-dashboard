@@ -1,15 +1,15 @@
 'use client'
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import useSWR from 'swr'
 import { clsx } from 'clsx'
 import { useStore } from '@/lib/store/useStore'
 import { formatCurrency, formatPrice, formatVolume } from '@/lib/utils/formatters'
-import { watchlistPricesKey } from '@/lib/utils/watchlistPrices'
+import { displayWatchlistPrices, fetchWatchlistPrices, type WatchlistPricesError, watchlistPricesKey, watchlistPricesWarning } from '@/lib/utils/watchlistPrices'
 import {
   buildFxRates,
   convertMoney,
   convertPlnToBase,
-  isPortfolioCurrency,
+  isQuoteCurrency,
   PORTFOLIO_CURRENCIES,
   type FxRatesToPln,
 } from '@/lib/utils/currency'
@@ -32,23 +32,31 @@ interface PositionMetrics {
   estimatedPurchaseFx: boolean
 }
 
+function isPositiveFinite(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value > 0
+}
+
+function hasPosition(entry: WatchlistEntry): entry is WatchlistEntry & { quantity: number; avgPrice: number } {
+  return isPositiveFinite(entry.quantity) && isPositiveFinite(entry.avgPrice)
+}
+
+function isUsableQuote(quote: AssetPrice | undefined): quote is AssetPrice {
+  return !!quote && quote.quality !== 'demo' && isPositiveFinite(quote.price)
+}
+
 function calculatePosition(
   entry: WatchlistEntry,
   price: AssetPrice | undefined,
   baseCurrency: PortfolioCurrency,
   fxRates: FxRatesToPln
 ): PositionMetrics | null {
-  if (!price || !entry.quantity || entry.quantity <= 0 || !entry.avgPrice || entry.avgPrice <= 0) return null
-  if (!isPortfolioCurrency(price.currency)) return null
+  if (!isUsableQuote(price) || !hasPosition(entry) || !isQuoteCurrency(price.currency)) return null
   const currentFxToPln = fxRates[price.currency]
   const baseFxToPln = fxRates[baseCurrency]
   if (!currentFxToPln || !baseFxToPln) return null
 
-  const purchaseFxToPln = price.currency === 'PLN'
-    ? 1
-    : entry.purchaseFxRateToPln && entry.purchaseFxRateToPln > 0
-      ? entry.purchaseFxRateToPln
-      : currentFxToPln
+  const storedPurchaseFx = isPositiveFinite(entry.purchaseFxRateToPln) ? entry.purchaseFxRateToPln : undefined
+  const purchaseFxToPln = price.currency === 'PLN' ? 1 : storedPurchaseFx ?? currentFxToPln
   const valuePln = price.price * entry.quantity * currentFxToPln
   const costPln = entry.avgPrice * entry.quantity * purchaseFxToPln
   const value = convertPlnToBase(valuePln, baseCurrency, fxRates)
@@ -60,7 +68,7 @@ function calculatePosition(
     cost,
     pnl: value - cost,
     pnlPct: costPln > 0 ? ((valuePln - costPln) / costPln) * 100 : 0,
-    estimatedPurchaseFx: price.currency !== 'PLN' && !entry.purchaseFxRateToPln,
+    estimatedPurchaseFx: price.currency !== 'PLN' && storedPurchaseFx === undefined,
   }
 }
 
@@ -83,20 +91,21 @@ export default function Watchlist() {
 
   useEffect(() => () => { if (flashTimeout.current) clearTimeout(flashTimeout.current) }, [])
 
-  const { data: quotes, isLoading: pricesLoading, error: pricesError } = useSWR<AssetPrice[]>(
+  const { data: quotes, isLoading: pricesLoading, error: pricesError } = useSWR<AssetPrice[], WatchlistPricesError>(
     watchlistPricesKey(watchlist),
-    fetcher,
+    fetchWatchlistPrices,
     {
       refreshInterval: 30000,
       revalidateOnFocus: false,
     }
   )
-  const prices = quotes ?? []
+  const prices = useMemo(() => displayWatchlistPrices(quotes, pricesError), [quotes, pricesError])
+  const pricesWarning = watchlistPricesWarning(pricesError)
 
   useEffect(() => {
-    if (!quotes) return
+    if (!prices.length) return
     const newFlash: Record<string, 'up' | 'down' | null> = {}
-    for (const quote of quotes) {
+    for (const quote of prices) {
       const prev = prevPrices.current[quote.symbol]
       if (prev !== undefined) newFlash[quote.symbol] = quote.price > prev ? 'up' : quote.price < prev ? 'down' : null
       prevPrices.current[quote.symbol] = quote.price
@@ -104,16 +113,18 @@ export default function Watchlist() {
     setFlashMap(newFlash)
     if (flashTimeout.current) clearTimeout(flashTimeout.current)
     flashTimeout.current = setTimeout(() => setFlashMap({}), 800)
-  }, [quotes])
+  }, [prices])
 
   useEffect(() => {
-    if (!quotes || !alerts.some(alert => alert.active)) return
-    const observed = quotes.filter(quote => quote.quality !== 'demo' && Number.isFinite(quote.price) && quote.price > 0)
+    // Display may include old quotes from a failed batch; alerts use the latest request only.
+    const refreshedQuotes = pricesError ? pricesError.quotes : quotes
+    if (!refreshedQuotes?.length || !alerts.some(alert => alert.active)) return
+    const observed = refreshedQuotes.filter(isUsableQuote)
     checkAlerts(
       Object.fromEntries(observed.map(quote => [quote.symbol, quote.price])),
       Object.fromEntries(observed.map(quote => [quote.symbol, quote.currency]))
     )
-  }, [quotes, alerts, checkAlerts])
+  }, [quotes, pricesError, alerts, checkAlerts])
   const { data: indices = [] } = useSWR<MarketIndex[]>('/api/indices', fetcher, {
     refreshInterval: 60000,
     revalidateOnFocus: false,
@@ -124,14 +135,17 @@ export default function Watchlist() {
   const fxRates = buildFxRates(indices)
   const hasDemoPrices = prices.some(price => price.quality === 'demo')
   const hasDelayedPrices = prices.some(price => price.quality === 'delayed')
-  const qualityBadge = prices.length === 0 ? 'ŁADOWANIE' : hasDemoPrices ? 'CZĘŚĆ DEMO' : hasDelayedPrices ? 'OPÓŹN.' : 'LIVE'
-  const qualityColor = prices.length === 0 ? 'muted' : hasDemoPrices || hasDelayedPrices ? 'amber' : 'green'
+  const qualityBadge = prices.length === 0
+    ? pricesLoading && !pricesError ? 'ŁADOWANIE' : 'BRAK CEN'
+    : hasDemoPrices ? 'CZĘŚĆ DEMO' : hasDelayedPrices ? 'OPÓŹN.' : 'LIVE'
+  const qualityColor = prices.length === 0 ? pricesError ? 'red' : 'muted' : hasDemoPrices || hasDelayedPrices ? 'amber' : 'green'
   const maxVol = Math.max(...prices.map(p => isFinite(p.volume24h) ? p.volume24h : 0), 1)
 
   // Portfolio totals — wait for all position prices before computing P&L
   // (avoids showing large fake loss while prices are still loading)
-  const portfolioEntries = watchlist.filter(w => w.quantity && w.quantity > 0 && w.avgPrice && w.avgPrice > 0)
+  const portfolioEntries = watchlist.filter(hasPosition)
   const portfolioMetrics = portfolioEntries.map(entry => calculatePosition(entry, priceMap[entry.symbol], baseCurrency, fxRates))
+  const hasMissingPortfolioQuote = portfolioEntries.some(entry => !isUsableQuote(priceMap[entry.symbol]))
   const portfolioPricesLoaded = portfolioEntries.length > 0 && portfolioMetrics.every(metric => metric !== null)
   const validMetrics = portfolioMetrics.filter((metric): metric is PositionMetrics => metric !== null)
   const totalValue = validMetrics.reduce((sum, metric) => sum + metric.value, 0)
@@ -140,8 +154,7 @@ export default function Watchlist() {
   const totalPnlPct = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0
   const hasPortfolio = portfolioEntries.length > 0
   const usesEstimatedPurchaseFx = validMetrics.some(metric => metric.estimatedPurchaseFx)
-  const fxIndices = indices.filter(index => index.symbol === 'USDPLN' || index.symbol === 'EURPLN')
-  const hasDemoFx = fxIndices.some(index => index.quality === 'demo')
+  const fxIndices = indices.filter(index => index.quality !== 'demo' && ['USDPLN', 'EURPLN', 'GBPPLN'].includes(index.symbol))
   const fxDetails = fxIndices.map(index => `${index.name}: ${index.source}`).join('\n')
 
   return (
@@ -172,12 +185,12 @@ export default function Watchlist() {
         </div>
       )}
     >
-      {pricesError ? (
-        <div className="flex flex-col items-center justify-center gap-2 p-4 text-[10px]">
-          <span className="text-[#ff0040]">⚠ Błąd ładowania cen</span>
-          <span className="text-[#444]">{pricesError.message ?? 'Sprawdź połączenie lub klucze API'}</span>
+      {pricesWarning && (
+        <div role="status" className={clsx('px-2 py-1 text-[9px]', prices.length ? 'text-[#ffaa00]' : 'text-[#ff0040]')}>
+          ⚠ {pricesWarning}
         </div>
-      ) : (pricesLoading && prices.length === 0) ? <SkeletonBlock rows={8} cols={3} /> : (
+      )}
+      {(pricesLoading && !pricesError && prices.length === 0) ? <SkeletonBlock rows={8} cols={3} /> : (
       <>
       {/* Column headers */}
       <div className="grid border-b border-[#1c1c1c] px-2 py-1 text-[9px] text-[#444] uppercase tracking-widest bg-[#050505]"
@@ -193,13 +206,13 @@ export default function Watchlist() {
           const isSelected = selectedSymbol === entry.symbol
           const flash = flashMap[entry.symbol]
           const volPct = p ? (p.volume24h / maxVol) * 100 : 0
-          const hasPos = !!(entry.quantity && entry.quantity > 0 && entry.avgPrice && entry.avgPrice > 0)
+          const hasPos = hasPosition(entry)
           const position = hasPos ? calculatePosition(entry, p, baseCurrency, fxRates) : null
 
           // Convert the displayed price into the selected base currency --
           // falls back to the native price/currency if conversion isn't
           // possible (unsupported currency or missing FX rate).
-          const convertedPrice = p && isPortfolioCurrency(p.currency)
+          const convertedPrice = p && isPositiveFinite(p.price) && isQuoteCurrency(p.currency)
             ? convertMoney(p.price, p.currency, baseCurrency, fxRates)
             : null
           const displayCurrency = convertedPrice != null ? baseCurrency : p?.currency
@@ -240,7 +253,7 @@ export default function Watchlist() {
                 {/* Price */}
                 <div className="text-right">
                   <div className={clsx('num font-bold', flash === 'up' ? 'text-[#00ff41]' : flash === 'down' ? 'text-[#ff0040]' : 'text-[#c8c8c8]')}>
-                    {convertedPrice != null ? formatPrice(convertedPrice) : p ? formatPrice(p.price) : '—'}
+                    {convertedPrice != null ? formatPrice(convertedPrice) : p && isPositiveFinite(p.price) ? formatPrice(p.price) : '—'}
                   </div>
                   {position ? (
                     <div className={clsx('text-[9px] num font-bold', position.pnl >= 0 ? 'text-[#00ff41]' : 'text-[#ff0040]')}>
@@ -257,6 +270,8 @@ export default function Watchlist() {
                     <span className={clsx('num font-bold', position.pnlPct >= 0 ? 'text-[#00ff41]' : 'text-[#ff0040]')}>
                       {position.pnlPct >= 0 ? '+' : ''}{position.pnlPct.toFixed(1)}%
                     </span>
+                  ) : hasPos ? (
+                    <span className="text-[#555]" title="Brak pełnej wyceny pozycji">—</span>
                   ) : (
                     <span className={clsx('num font-bold', p && p.changePercent24h >= 0 ? 'text-[#00ff41]' : 'text-[#ff0040]')}>
                       {p ? `${p.changePercent24h >= 0 ? '+' : ''}${p.changePercent24h.toFixed(2)}%` : '—'}
@@ -297,8 +312,7 @@ export default function Watchlist() {
               {editingSymbol === entry.symbol && (
                 <PositionEditor
                   entry={entry}
-                  currentPrice={p?.price}
-                  quoteCurrency={p && isPortfolioCurrency(p.currency) ? p.currency : undefined}
+                  quote={p}
                   baseCurrency={baseCurrency}
                   fxRates={fxRates}
                   onClose={() => setEditingSymbol(null)}
@@ -331,13 +345,13 @@ export default function Watchlist() {
           )}
           {fxIndices.length > 0 && (
             <div
-              className={clsx('text-[8px] mt-1 num', hasDemoFx ? 'text-[#ffaa00]' : 'text-[#444]')}
+              className="text-[8px] mt-1 num text-[#444]"
               title={fxDetails}
             >
               FX: {fxRates.USD ? `USD/PLN ${fxRates.USD.toFixed(4)}` : 'USD/PLN —'}
               {' · '}
               {fxRates.EUR ? `EUR/PLN ${fxRates.EUR.toFixed(4)}` : 'EUR/PLN —'}
-              {hasDemoFx ? ' · ⚠ DEMO' : ''}
+              {fxRates.GBP ? ` · GBP/PLN ${fxRates.GBP.toFixed(4)}` : ''}
             </div>
           )}
           <div className="bar-track mt-1">
@@ -349,8 +363,10 @@ export default function Watchlist() {
         </div>
       )}
       {hasPortfolio && !portfolioPricesLoaded && !pricesLoading && (
-        <div className="border-t border-[#1c1c1c] px-2 py-1 text-[9px] text-[#ffaa00] bg-[#050505]">
-          Nie można przeliczyć części portfela — obsługiwane waluty: PLN, USD, EUR.
+        <div role="status" className="border-t border-[#1c1c1c] px-2 py-1 text-[9px] text-[#ffaa00] bg-[#050505]">
+          {hasMissingPortfolioQuote
+            ? 'Brak pełnej wyceny portfela. Oczekiwanie na rzeczywiste kursy pozycji.'
+            : 'Brak pełnej wyceny portfela. Brakuje kursu FX lub obsługi waluty notowania.'}
         </div>
       )}
       <PortfolioDataTools currencies={currencies} />
@@ -362,36 +378,49 @@ export default function Watchlist() {
 
 function PositionEditor({
   entry,
-  currentPrice,
-  quoteCurrency,
+  quote,
   baseCurrency,
   fxRates,
   onClose,
 }: {
   entry: WatchlistEntry
-  currentPrice?: number
-  quoteCurrency?: PortfolioCurrency
+  quote?: AssetPrice
   baseCurrency: PortfolioCurrency
   fxRates: FxRatesToPln
   onClose: () => void
 }) {
   const updateWatchlistEntry = useStore(s => s.updateWatchlistEntry)
-  const [qty, setQty]   = useState(entry.quantity?.toString() ?? '')
-  const [avg, setAvg]   = useState(entry.avgPrice?.toString() ?? (currentPrice?.toString() ?? ''))
-  const currentFxToPln = quoteCurrency ? fxRates[quoteCurrency] : undefined
-  const [purchaseFx, setPurchaseFx] = useState(
-    entry.purchaseFxRateToPln?.toString()
-      ?? (quoteCurrency === 'PLN' ? '1' : currentFxToPln?.toString() ?? '')
+  const [qty, setQty] = useState(entry.quantity?.toString() ?? '')
+  const [avg, setAvg] = useState(
+    isPositiveFinite(entry.avgPrice) ? entry.avgPrice.toString() : isUsableQuote(quote) ? quote.price.toString() : ''
   )
+  const [purchaseFx, setPurchaseFx] = useState<string | undefined>(
+    isPositiveFinite(entry.purchaseFxRateToPln) ? entry.purchaseFxRateToPln.toString() : undefined
+  )
+  const [error, setError] = useState<string | null>(null)
+  const quoteCurrency = quote?.currency
+  const currentFxToPln = isQuoteCurrency(quoteCurrency) ? fxRates[quoteCurrency] : undefined
+  const enteredPurchaseFx = purchaseFx ?? currentFxToPln?.toString() ?? ''
+  const quantity = parseFloat(qty)
+  const avgPrice = parseFloat(avg)
+  const purchaseFxRateToPln = quoteCurrency === 'PLN' ? 1 : parseFloat(enteredPurchaseFx)
+  const preview = isPositiveFinite(purchaseFxRateToPln)
+    ? calculatePosition({ ...entry, quantity, avgPrice, purchaseFxRateToPln }, quote, baseCurrency, fxRates)
+    : null
 
   const handleSave = () => {
-    const quantity = parseFloat(qty)
-    const avgPrice = parseFloat(avg)
-    const purchaseFxRateToPln = quoteCurrency === 'PLN' ? 1 : parseFloat(purchaseFx)
-    // Reject NaN, Infinity, negative quantities, and non-positive prices
-    if (!isFinite(quantity) || quantity < 0) return
-    if (!isFinite(avgPrice) || avgPrice <= 0) return
-    if (!isFinite(purchaseFxRateToPln) || purchaseFxRateToPln <= 0) return
+    if (!Number.isFinite(quantity) || quantity < 0) {
+      setError('Podaj prawidłową ilość.')
+      return
+    }
+    if (!isPositiveFinite(avgPrice)) {
+      setError('Podaj dodatnią cenę zakupu.')
+      return
+    }
+    if (!isPositiveFinite(purchaseFxRateToPln)) {
+      setError('Podaj dodatni kurs zakupu do PLN.')
+      return
+    }
     updateWatchlistEntry(entry.symbol, { quantity, avgPrice, purchaseFxRateToPln })
     onClose()
   }
@@ -411,9 +440,10 @@ function PositionEditor({
           <div className="text-[9px] text-[#555] mb-0.5">Ilość</div>
           <input
             value={qty}
-            onChange={e => setQty(e.target.value)}
+            onChange={e => { setQty(e.target.value); setError(null) }}
             onKeyDown={e => e.key === 'Enter' && handleSave()}
             type="number"
+            aria-label="Ilość"
             min="0"
             step="any"
             placeholder="0"
@@ -425,9 +455,10 @@ function PositionEditor({
           <div className="text-[9px] text-[#555] mb-0.5">Śr. cena{quoteCurrency ? ` (${quoteCurrency})` : ''}</div>
           <input
             value={avg}
-            onChange={e => setAvg(e.target.value)}
+            onChange={e => { setAvg(e.target.value); setError(null) }}
             onKeyDown={e => e.key === 'Enter' && handleSave()}
             type="number"
+            aria-label={quoteCurrency ? `Śr. cena (${quoteCurrency})` : 'Śr. cena'}
             min="0"
             step="any"
             placeholder="0"
@@ -435,52 +466,43 @@ function PositionEditor({
           />
         </div>
       </div>
-      {quoteCurrency && quoteCurrency !== 'PLN' && (
+      {quoteCurrency !== 'PLN' && (
         <div>
-          <div className="text-[9px] text-[#555] mb-0.5">Kurs {quoteCurrency}/PLN przy zakupie</div>
+          <div className="text-[9px] text-[#555] mb-0.5">
+            {quoteCurrency ? `Kurs ${quoteCurrency}/PLN przy zakupie` : 'Kurs waluty notowania do PLN przy zakupie'}
+          </div>
           <input
-            value={purchaseFx}
-            onChange={event => setPurchaseFx(event.target.value)}
+            value={enteredPurchaseFx}
+            onChange={event => { setPurchaseFx(event.target.value); setError(null) }}
             onKeyDown={event => event.key === 'Enter' && handleSave()}
             type="number"
+            aria-label="Kurs zakupu do PLN"
             min="0"
             step="any"
-            placeholder={currentFxToPln?.toFixed(4) ?? '0'}
+            placeholder="0"
             className="w-full bg-black border border-[#2a2a2a] focus:border-[#00cccc] px-1.5 py-0.5 text-[10px] text-[#c8c8c8] outline-none"
           />
           <div className="text-[8px] text-[#444] mt-0.5">
-            Bieżący: {currentFxToPln?.toFixed(4) ?? '—'} PLN
+            Bieżący: {currentFxToPln?.toFixed(quoteCurrency === 'GBX' ? 6 : 4) ?? '—'} PLN
+            {quoteCurrency === 'GBX' ? ' za 1 pens' : ''}
           </div>
         </div>
       )}
-      {qty && avg && isFinite(parseFloat(qty)) && isFinite(parseFloat(avg)) && currentPrice && quoteCurrency && (
+      {quoteCurrency && !isQuoteCurrency(quoteCurrency) && (
+        <div className="text-[9px] text-[#ffaa00]">Wycena w walucie {quoteCurrency} jest niedostępna.</div>
+      )}
+      {error && <div role="alert" className="text-[9px] text-[#ffaa00]">{error}</div>}
+      {preview && (
         <div className="text-[9px] text-[#555]">
           Wartość:{' '}
-          <span className="text-[#c8c8c8] num">
-            {formatCurrency(
-              convertMoney(parseFloat(qty) * currentPrice, quoteCurrency, baseCurrency, fxRates) ?? NaN,
-              baseCurrency
-            )}
-          </span>
+          <span className="text-[#c8c8c8] num">{formatCurrency(preview.value, baseCurrency)}</span>
           {' · '}
           P&L:{' '}
           <span className={clsx(
             'num font-bold',
-            (currentPrice * (currentFxToPln ?? 0) - parseFloat(avg) * parseFloat(purchaseFx || '0')) >= 0
-              ? 'text-[#00ff41]'
-              : 'text-[#ff0040]'
+            preview.pnl >= 0 ? 'text-[#00ff41]' : 'text-[#ff0040]'
           )}>
-            {formatCurrency(
-              convertPlnToBase(
-                parseFloat(qty) * (
-                  currentPrice * (currentFxToPln ?? 0)
-                  - parseFloat(avg) * parseFloat(purchaseFx || '0')
-                ),
-                baseCurrency,
-                fxRates
-              ) ?? NaN,
-              baseCurrency
-            )}
+            {formatCurrency(preview.pnl, baseCurrency)}
           </span>
         </div>
       )}

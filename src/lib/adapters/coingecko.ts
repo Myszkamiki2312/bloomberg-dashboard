@@ -71,11 +71,13 @@ export async function fetchCryptoPrices(symbols: string[]): Promise<AssetPrice[]
       const d = priceData[id]
       if (!d) return null
 
-      const currentPrice = d.usd ?? 0
+      const currentPrice = d.usd
+      if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null
+
       const changePct = d.usd_24h_change ?? 0
       // Absolute change: derived from previous price = current / (1 + pct/100)
       // Using current * pct/100 overstates magnitude; correct formula avoids that
-      const prevPrice = changePct !== -100 ? currentPrice / (1 + changePct / 100) : 0
+      const prevPrice = changePct === -100 ? currentPrice : currentPrice / (1 + changePct / 100)
       return {
         symbol,
         name: symbol,

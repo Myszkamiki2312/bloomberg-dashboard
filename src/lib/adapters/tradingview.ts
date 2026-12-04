@@ -66,6 +66,7 @@ const INDEX_TICKERS = [
   { ticker: 'TVC:VIX', symbol: 'VIX', name: 'VIX' },
   { ticker: 'FX_IDC:USDPLN', symbol: 'USDPLN', name: 'USD/PLN' },
   { ticker: 'FX_IDC:EURPLN', symbol: 'EURPLN', name: 'EUR/PLN' },
+  { ticker: 'FX_IDC:GBPPLN', symbol: 'GBPPLN', name: 'GBP/PLN' },
   { ticker: 'FX:EURUSD', symbol: 'EURUSD', name: 'EUR/USD' },
   { ticker: 'TVC:GOLD', symbol: 'GOLD', name: 'GOLD' },
   { ticker: 'NYMEX:CL1!', symbol: 'OIL', name: 'WTI futures' },
