@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from '@/lib/store/useStore'
 import { createPortfolioBackup, parsePortfolioBackup } from '@/lib/utils/portfolioBackup'
 import {
@@ -21,45 +21,62 @@ export default function CloudSync() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  const pendingRequest = useRef<AbortController | null>(null)
   const configured = isCloudConfigured()
 
-  useEffect(() => setSession(loadCloudSession()), [])
+  useEffect(() => {
+    setSession(loadCloudSession())
+    return () => {
+      pendingRequest.current?.abort()
+      pendingRequest.current = null
+    }
+  }, [])
 
-  const run = async (operation: () => Promise<void>) => {
+  const run = async (operation: (signal: AbortSignal) => Promise<void>) => {
+    if (pendingRequest.current) return
+    const request = new AbortController()
+    pendingRequest.current = request
     setBusy(true)
     setMessage(null)
     try {
-      await operation()
+      await operation(request.signal)
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Operacja nie powiodła się')
+      if (!request.signal.aborted) setMessage(error instanceof Error ? error.message : 'Operacja nie powiodła się')
     } finally {
-      setBusy(false)
+      if (pendingRequest.current === request) {
+        pendingRequest.current = null
+        setBusy(false)
+      }
     }
   }
 
-  const signIn = () => run(async () => {
-    const next = await signInToCloud(email.trim(), password)
+  const signIn = () => run(async signal => {
+    const next = await signInToCloud(email.trim(), password, signal)
+    signal.throwIfAborted()
     setSession(next)
     setPassword('')
     setMessage('Zalogowano')
   })
 
-  const signUp = () => run(async () => {
-    const next = await signUpToCloud(email.trim(), password)
+  const signUp = () => run(async signal => {
+    const next = await signUpToCloud(email.trim(), password, signal)
+    signal.throwIfAborted()
     setSession(next)
     setPassword('')
     setMessage(next ? 'Konto utworzone i zalogowane' : 'Sprawdź e-mail i potwierdź konto')
   })
 
-  const push = () => session && run(async () => {
-    const active = await pushCloudPortfolio(session, createPortfolioBackup(watchlist, alerts, baseCurrency))
+  const push = () => session && run(async signal => {
+    const active = await pushCloudPortfolio(session, createPortfolioBackup(watchlist, alerts, baseCurrency), signal)
+    signal.throwIfAborted()
     setSession(active)
     setMessage('Portfel wysłany do chmury')
   })
 
-  const pull = () => session && run(async () => {
+  const pull = () => session && run(async signal => {
     if (!window.confirm('Pobrać portfel z chmury i zastąpić lokalne dane?')) return
-    const result = await pullCloudPortfolio(session)
+    const result = await pullCloudPortfolio(session, signal)
+    signal.throwIfAborted()
     setSession(result.session)
     if (!result.state) {
       setMessage('W chmurze nie ma jeszcze kopii portfela')
@@ -70,6 +87,9 @@ export default function CloudSync() {
   })
 
   const signOut = () => {
+    pendingRequest.current?.abort()
+    pendingRequest.current = null
+    setBusy(false)
     saveCloudSession(null)
     setSession(null)
     setMessage('Wylogowano')

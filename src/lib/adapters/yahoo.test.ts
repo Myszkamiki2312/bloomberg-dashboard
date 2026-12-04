@@ -39,7 +39,7 @@ describe('fetchYahooQuote', () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(jsonResponse(chartResult({ meta: { regularMarketPrice: 100, chartPreviousClose: 90, currency: 'pln' } })))
     const quote = await fetchYahooQuote('PKN.WA')
     expect(quote?.price).toBe(100)
-    expect(quote?.change24h).toBe(10) // 100 - 90
+    expect(quote?.change24h).toBe(2) // Previous session close was 98, before the quote at 100.
     expect(quote?.currency).toBe('PLN')
     expect(quote?.source).toBe('Yahoo Finance')
   })
@@ -85,10 +85,22 @@ describe('fetchYahooQuote', () => {
 
   it('computes changePercent24h as 0 when previous close is not positive', async () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      jsonResponse(chartResult({ meta: { regularMarketPrice: 50, chartPreviousClose: 0, currency: 'PLN' } }))
+      jsonResponse(chartResult({ meta: { regularMarketPrice: 50, chartPreviousClose: 0, currency: 'PLN' }, timestamp: [] }))
     )
     const quote = await fetchYahooQuote('PKN.WA')
     expect(quote?.changePercent24h).toBe(0)
+  })
+
+  it('converts a pence quote and its chart to pounds without changing percentage returns', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse(chartResult({
+      meta: { regularMarketPrice: 105.7, currency: 'GBp', chartPreviousClose: 90 },
+    })))
+    const quote = await fetchYahooQuote('VOD.L')
+    const bars = await fetchYahooOHLC('VOD.L', 30)
+    expect(quote).toMatchObject({ price: 1.057, currency: 'GBP' })
+    expect(quote?.change24h).toBeCloseTo(0.077)
+    expect(quote?.changePercent24h).toBeCloseTo((105.7 / 98 - 1) * 100)
+    expect(bars[0]).toMatchObject({ open: 0.95, high: 1.01, low: 0.9, close: 0.98, volume: 500 })
   })
 })
 

@@ -40,7 +40,7 @@ async function getRealOHLC(symbol: string, type: 'crypto' | 'stock'): Promise<Cl
   if (DEMO_MODE) return toCloseSeries(getMockOHLC(symbol, 60))
   if (type === 'crypto') {
     try {
-      const bars = await fetchCryptoOHLC(symbol, 30)
+      const bars = await fetchCryptoOHLC(symbol, 30, 'day')
       if (bars.length >= 15) return toCloseSeries(bars)
     } catch {}
   } else {

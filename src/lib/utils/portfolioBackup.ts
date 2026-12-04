@@ -19,7 +19,7 @@ function parseWatchlist(value: unknown): WatchlistEntry[] {
   if (!Array.isArray(value)) throw new Error('Plik nie zawiera prawidłowej watchlisty')
   const seen = new Set<string>()
 
-  return value.slice(0, 100).flatMap(item => {
+  const entries = value.slice(0, 100).flatMap<WatchlistEntry>(item => {
     if (typeof item !== 'object' || item === null) return []
     const raw = item as Record<string, unknown>
     const symbol = String(raw.symbol ?? '').replace(/[^A-Z0-9.\-]/gi, '').toUpperCase().slice(0, 12)
@@ -40,6 +40,8 @@ function parseWatchlist(value: unknown): WatchlistEntry[] {
       ...(purchaseFxRateToPln !== undefined ? { purchaseFxRateToPln } : {}),
     }]
   })
+  if (value.length > 0 && entries.length === 0) throw new Error('Plik nie zawiera żadnego prawidłowego symbolu')
+  return entries
 }
 
 function parseAlerts(value: unknown): PriceAlert[] {
@@ -49,6 +51,7 @@ function parseAlerts(value: unknown): PriceAlert[] {
     const raw = item as Record<string, unknown>
     const symbol = String(raw.symbol ?? '').replace(/[^A-Z0-9.\-]/gi, '').toUpperCase().slice(0, 12)
     const targetPrice = Number(raw.targetPrice)
+    const currency = typeof raw.currency === 'string' ? raw.currency.trim().toUpperCase() : ''
     const direction = raw.direction === 'above' || raw.direction === 'below' ? raw.direction : null
     if (!symbol || !Number.isFinite(targetPrice) || targetPrice <= 0 || !direction) return []
 
@@ -56,6 +59,7 @@ function parseAlerts(value: unknown): PriceAlert[] {
       id: typeof raw.id === 'string' ? raw.id.slice(0, 100) : `import-${Date.now()}-${index}`,
       symbol,
       targetPrice,
+      ...(/^[A-Z]{3}$/.test(currency) ? { currency } : {}),
       direction,
       active: raw.active !== false,
       triggered: raw.triggered === true,
@@ -82,7 +86,6 @@ export function parsePortfolioBackup(value: unknown): PortfolioBackupV1 {
   if (typeof value !== 'object' || value === null) throw new Error('Nieprawidłowy plik JSON')
   const raw = value as Record<string, unknown>
   const watchlist = parseWatchlist(raw.watchlist)
-  if (watchlist.length === 0) throw new Error('Plik nie zawiera żadnego prawidłowego symbolu')
   const baseCurrency = isPortfolioCurrency(String(raw.baseCurrency ?? ''))
     ? raw.baseCurrency as PortfolioCurrency
     : 'PLN'

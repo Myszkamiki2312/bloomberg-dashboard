@@ -5,7 +5,23 @@ const BASE = 'https://query1.finance.yahoo.com'
 // Yahoo Finance suffixes per exchange — tried automatically when base symbol returns no data
 const EXCHANGE_SUFFIXES = ['.WA', '.DE', '.L', '.PA', '.MI', '.MC', '.AS', '.BR', '.LS', '.SW']
 
-async function fetchYahooChartRaw(ticker: string, params: string): Promise<any> {
+interface YahooChart {
+  meta?: {
+    regularMarketPrice?: number
+    regularMarketTime?: number
+    exchangeTimezoneName?: string
+    previousClose?: number
+    chartPreviousClose?: number
+    regularMarketVolume?: number
+    currency?: string
+    longName?: string
+    shortName?: string
+  }
+  timestamp?: number[]
+  indicators?: { quote?: Partial<Record<'open' | 'high' | 'low' | 'close' | 'volume', (number | null)[]>>[] }
+}
+
+export async function fetchYahooChartRaw(ticker: string, params: string): Promise<YahooChart | null> {
   const res = await fetch(`${BASE}/v8/finance/chart/${encodeURIComponent(ticker)}?${params}`, {
     headers: { 'User-Agent': 'Mozilla/5.0' },
     next: { revalidate: 60 },
@@ -17,7 +33,7 @@ async function fetchYahooChartRaw(ticker: string, params: string): Promise<any> 
 }
 
 // Resolve correct Yahoo ticker — tries base symbol first, then all exchange suffixes in parallel
-async function resolveYahooTicker(symbol: string, params: string): Promise<{ result: any; ticker: string } | null> {
+async function resolveYahooTicker(symbol: string, params: string): Promise<{ result: YahooChart; ticker: string } | null> {
   // Try as-is first (works for US stocks and symbols already with suffix e.g. "PKN.WA")
   const base = await fetchYahooChartRaw(symbol, params)
   if (base && (base.meta?.regularMarketPrice ?? 0) > 0) {
@@ -43,31 +59,53 @@ async function resolveYahooTicker(symbol: string, params: string): Promise<{ res
   }
 }
 
+export function previousYahooClose(chart: YahooChart, current: number): number {
+  const { meta, timestamp = [] } = chart
+  const quoteTime = meta?.regularMarketTime ?? timestamp[timestamp.length - 1]
+  if (Number.isFinite(quoteTime) && timestamp.length > 0) {
+    const dateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: meta?.exchangeTimezoneName ?? 'UTC' })
+    const sessionDay = dateFormat.format(quoteTime * 1000)
+    const closes = chart.indicators?.quote?.[0]?.close ?? []
+    for (let i = timestamp.length - 1; i >= 0; i--) {
+      const time = timestamp[i]
+      if (!Number.isFinite(time) || time >= quoteTime || dateFormat.format(time * 1000) === sessionDay) continue
+      return closes[i] ?? meta?.previousClose ?? current
+    }
+  }
+
+  return meta?.previousClose ?? meta?.chartPreviousClose ?? current
+}
+
+function isPence(currency?: string): boolean {
+  return currency === 'GBp' || currency?.toUpperCase() === 'GBX'
+}
+
 export async function fetchYahooQuote(symbol: string): Promise<AssetPrice | null> {
   try {
     const resolved = await resolveYahooTicker(symbol, 'interval=1d&range=2d')
     if (!resolved) return null
 
-    const { result: meta_result } = resolved
-    const meta = meta_result.meta
-    const currency = typeof meta.currency === 'string' ? meta.currency.trim().toUpperCase() : ''
-    if (!currency) return null
+    const { result } = resolved
+    const meta = result.meta
+    const rawCurrency = meta?.currency?.trim()
+    const rawPrice = meta?.regularMarketPrice
+    if (!rawCurrency || !rawPrice) return null
 
-    const quote = meta_result.indicators?.quote?.[0]
-    const closes = quote?.close ?? []
-
-    const current = meta.regularMarketPrice ?? closes[closes.length - 1] ?? 0
-    const prev = meta.chartPreviousClose ?? meta.previousClose ?? closes[closes.length - 2] ?? current
+    const pence = isPence(rawCurrency)
+    const currency = pence ? 'GBP' : rawCurrency.toUpperCase()
+    const divisor = pence ? 100 : 1
+    const current = rawPrice / divisor
+    const prev = previousYahooClose(result, rawPrice) / divisor
     const change = current - prev
     const changePct = prev > 0 ? (change / prev) * 100 : 0
 
     return {
       symbol,
-      name: meta.longName ?? meta.shortName ?? symbol,
+      name: meta?.longName ?? meta?.shortName ?? symbol,
       price: current,
       change24h: change,
       changePercent24h: changePct,
-      volume24h: meta.regularMarketVolume ?? 0,
+      volume24h: meta?.regularMarketVolume ?? 0,
       marketCap: 0,
       type: 'stock',
       currency,
@@ -89,6 +127,7 @@ export async function fetchYahooOHLC(symbol: string, days = 90): Promise<OHLCBar
     const { result } = resolved
     const timestamps: number[] = result.timestamp ?? []
     const quote = result.indicators?.quote?.[0] ?? {}
+    const divisor = isPence(result.meta?.currency?.trim()) ? 100 : 1
 
     return timestamps
       .map((ts, i) => {
@@ -97,10 +136,10 @@ export async function fetchYahooOHLC(symbol: string, days = 90): Promise<OHLCBar
         if (!isFinite(ms)) return null
         return {
           time: new Date(ms).toISOString().split('T')[0],
-          open:   quote.open?.[i]   ?? 0,
-          high:   quote.high?.[i]   ?? 0,
-          low:    quote.low?.[i]    ?? 0,
-          close:  quote.close?.[i]  ?? 0,
+          open:  (quote.open?.[i]  ?? 0) / divisor,
+          high:  (quote.high?.[i]  ?? 0) / divisor,
+          low:   (quote.low?.[i]   ?? 0) / divisor,
+          close: (quote.close?.[i] ?? 0) / divisor,
           volume: quote.volume?.[i] ?? 0,
           source: 'Yahoo Finance',
           quality: 'delayed' as const,

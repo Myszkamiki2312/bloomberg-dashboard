@@ -88,7 +88,7 @@ export default function MarketScreener() {
               <Th k="price"  label="Cena" />
               <Th k="change" label="Zm.24h%" />
               <Th k="volume" label="Wolumen" />
-              <Th k="rsi"    label="RSI14" />
+              <Th k="rsi"    label="RSI14 (1D)" />
               <th className="px-2 py-1 text-[9px] text-[#444] uppercase tracking-widest text-center">Trend</th>
               <Th k="volatility" label="Vol.%" />
             </tr>

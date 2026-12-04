@@ -23,6 +23,14 @@ describe('useStore checkAlerts', () => {
     expect(useStore.getState().alerts[0].triggered).toBe(false)
   })
 
+  it('compares a threshold only to a quote in its saved currency', () => {
+    useStore.getState().addAlert({ symbol: 'BTC', targetPrice: 100, currency: 'USD', direction: 'above', active: true })
+    useStore.getState().checkAlerts({ BTC: 350 }, { BTC: 'PLN' })
+    expect(useStore.getState().alerts[0].triggered).toBe(false)
+    useStore.getState().checkAlerts({ BTC: 120 }, { BTC: 'USD' })
+    expect(useStore.getState().alerts[0].triggered).toBe(true)
+  })
+
   it('does not re-trigger an already-triggered alert', () => {
     useStore.getState().addAlert({ symbol: 'BTC', targetPrice: 100, direction: 'below', active: true })
     useStore.getState().checkAlerts({ BTC: 50 }) // crosses below, triggers

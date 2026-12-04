@@ -23,8 +23,17 @@ describe('parsePortfolioBackup', () => {
   })
 
   it('rejects a payload with no valid watchlist entries', () => {
-    expect(() => parsePortfolioBackup({ watchlist: [] })).toThrow()
+    expect(() => parsePortfolioBackup({ watchlist: [{ symbol: '??', type: 'stock' }] })).toThrow()
     expect(() => parsePortfolioBackup({ watchlist: 'not-an-array' })).toThrow()
+  })
+
+  it('restores a valid empty watchlist with alerts and the selected currency', () => {
+    const alert: PriceAlert = {
+      id: 'usd-alert', symbol: 'BTC', targetPrice: 70_000, currency: 'USD', direction: 'above',
+      active: true, triggered: false, createdAt: '2026-12-04T00:00:00Z',
+    }
+    const backup = createPortfolioBackup([], [alert], 'EUR')
+    expect(parsePortfolioBackup(backup)).toEqual(backup)
   })
 
   it('sanitizes symbols and drops entries with an unknown type', () => {

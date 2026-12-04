@@ -35,7 +35,7 @@ interface AppStore {
   removeAlert: (id: string) => void
   clearTriggeredAlerts: () => void
   triggerAlert: (id: string) => void
-  checkAlerts: (prices: Record<string, number>) => void
+  checkAlerts: (prices: Record<string, number>, currencies?: Record<string, string>) => void
 }
 
 export const useStore = create<AppStore>()(
@@ -110,7 +110,7 @@ export const useStore = create<AppStore>()(
           alerts: s.alerts.map(a => (a.id === id ? { ...a, triggered: true, active: false } : a)),
         })),
 
-      checkAlerts: prices => {
+      checkAlerts: (prices, currencies) => {
         const { alerts, triggerAlert } = get()
 
         // Collect all triggered alert notifications first, then request permission once
@@ -120,7 +120,8 @@ export const useStore = create<AppStore>()(
           .filter(a => a.active && !a.triggered)
           .forEach(alert => {
             const price = prices[alert.symbol]
-            if (price == null) return
+            const currency = currencies?.[alert.symbol]
+            if (price == null || (alert.currency && alert.currency !== currency)) return
             const triggered =
               alert.direction === 'above' ? price >= alert.targetPrice : price <= alert.targetPrice
             if (!triggered) return
@@ -130,7 +131,7 @@ export const useStore = create<AppStore>()(
             const label = alert.direction === 'above' ? 'przekroczyła ▲' : 'spadła poniżej ▼'
             pendingNotifications.push({
               title: `🔔 Alert cenowy — ${alert.symbol}`,
-              body: `${alert.symbol} ${label} ${alert.targetPrice.toLocaleString('pl-PL')}`,
+              body: `${alert.symbol} ${label} ${alert.targetPrice.toLocaleString('pl-PL')}${currency ? ` ${currency}` : ''}`,
             })
           })
 

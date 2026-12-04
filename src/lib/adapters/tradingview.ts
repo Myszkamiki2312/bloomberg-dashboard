@@ -35,12 +35,12 @@ interface ParsedQuote {
   currency: string
   updateMode: string
   lastUpdated: string
+  staleUntil: number
 }
 
 interface ScanCacheEntry {
   quotes: Map<string, ParsedQuote>
   freshUntil: number
-  staleUntil: number
 }
 
 const scanCache = new Map<string, ScanCacheEntry>()
@@ -76,7 +76,7 @@ function numberOrZero(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-function parseRow(row: ScanRow, lastUpdated: string): ParsedQuote | null {
+function parseRow(row: ScanRow, lastUpdated: string, staleUntil: number): ParsedQuote | null {
   if (!Array.isArray(row.d)) return null
   const price = numberOrZero(row.d[2])
   if (price <= 0) return null
@@ -88,9 +88,10 @@ function parseRow(row: ScanRow, lastUpdated: string): ParsedQuote | null {
     changePercent: numberOrZero(row.d[3]),
     volume: numberOrZero(row.d[4]),
     marketCap: numberOrZero(row.d[5]),
-    currency: typeof row.d[6] === 'string' ? row.d[6] : '',
+    currency: typeof row.d[6] === 'string' ? row.d[6].trim() : '',
     updateMode: typeof row.d[7] === 'string' ? row.d[7] : 'unknown',
     lastUpdated,
+    staleUntil,
   }
 }
 
@@ -113,13 +114,19 @@ async function requestScan(tickers: string[]): Promise<Map<string, ParsedQuote>>
   const json = await response.json() as ScanResponse
   if (!Array.isArray(json.data)) throw new Error('TradingView scanner: unexpected response format')
 
-  const lastUpdated = new Date().toISOString()
+  const receivedAt = Date.now()
+  const lastUpdated = new Date(receivedAt).toISOString()
   const quotes = new Map<string, ParsedQuote>()
   for (const row of json.data) {
-    const quote = parseRow(row, lastUpdated)
+    const quote = parseRow(row, lastUpdated, receivedAt + STALE_CACHE_MS)
     if (quote) quotes.set(quote.ticker, quote)
   }
   return quotes
+}
+
+function unexpiredQuotes(cache: ScanCacheEntry | undefined): Map<string, ParsedQuote> {
+  const now = Date.now()
+  return new Map([...(cache?.quotes ?? [])].filter(([, quote]) => quote.staleUntil > now))
 }
 
 async function scan(tickers: string[]): Promise<Map<string, ParsedQuote>> {
@@ -129,22 +136,26 @@ async function scan(tickers: string[]): Promise<Map<string, ParsedQuote>> {
   const cacheKey = uniqueTickers.join(',')
   const now = Date.now()
   const cached = scanCache.get(cacheKey)
-  if (cached && cached.freshUntil > now) return new Map(cached.quotes)
+  if (cached && cached.freshUntil > now) return unexpiredQuotes(cached)
 
   const existingRequest = inFlightScans.get(cacheKey)
   if (existingRequest) return new Map(await existingRequest)
 
   const request = requestScan(uniqueTickers)
     .then(quotes => {
+      const merged = unexpiredQuotes(cached)
+      for (const [ticker, quote] of quotes) {
+        if (quote.currency || !merged.get(ticker)?.currency) merged.set(ticker, quote)
+      }
       scanCache.set(cacheKey, {
-        quotes,
+        quotes: merged,
         freshUntil: now + FRESH_CACHE_MS,
-        staleUntil: now + STALE_CACHE_MS,
       })
-      return quotes
+      return merged
     })
     .catch(error => {
-      if (cached && cached.staleUntil > now) return cached.quotes
+      const stale = unexpiredQuotes(cached)
+      if (stale.size) return stale
       throw error
     })
     .finally(() => inFlightScans.delete(cacheKey))
@@ -192,7 +203,7 @@ function sourceLabel(quote: ParsedQuote): string {
 function normalizedCurrency(currency: string): string {
   const normalized = currency.toUpperCase()
   if (['USDT', 'USDC', 'BUSD'].includes(normalized)) return 'USD'
-  return normalized || 'USD'
+  return normalized
 }
 
 export async function fetchTradingViewPrices(
@@ -202,7 +213,7 @@ export async function fetchTradingViewPrices(
   const quotes = await scan([...candidates.values()].flat())
 
   return symbols.flatMap(item => {
-    const quote = candidates.get(item.symbol)?.map(ticker => quotes.get(ticker)).find(Boolean)
+    const quote = candidates.get(item.symbol)?.map(ticker => quotes.get(ticker)).find(candidate => Boolean(candidate?.currency))
     if (!quote) return []
 
     return [{

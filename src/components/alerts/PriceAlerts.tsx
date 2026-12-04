@@ -1,10 +1,18 @@
 'use client'
 import { useState } from 'react'
+import useSWR from 'swr'
 import { clsx } from 'clsx'
 import { useStore } from '@/lib/store/useStore'
 import { formatPrice } from '@/lib/utils/formatters'
-import type { PriceAlert } from '@/types'
+import { watchlistPricesKey } from '@/lib/utils/watchlistPrices'
+import type { AssetPrice, PriceAlert } from '@/types'
 import TerminalCard from '@/components/ui/TerminalCard'
+
+const fetchPrices = async (url: string): Promise<AssetPrice[]> => {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json()
+}
 
 export default function PriceAlerts() {
   const { alerts, addAlert, removeAlert, clearTriggeredAlerts, selectedSymbol, watchlist } = useStore()
@@ -13,14 +21,18 @@ export default function PriceAlerts() {
   const [price, setPrice] = useState('')
   const [direction, setDirection] = useState<'above' | 'below'>('above')
   const [error, setError] = useState<string | null>(null)
+  const { data: quotes = [] } = useSWR<AssetPrice[]>(watchlistPricesKey(watchlist), fetchPrices, {
+    revalidateOnFocus: false,
+  })
+  const quoteCurrencies = Object.fromEntries(quotes.filter(quote => quote.quality !== 'demo').map(quote => [quote.symbol, quote.currency]))
+  const cleanSymbol = symbol.trim().replace(/[^A-Z0-9.\-]/gi, '').toUpperCase().slice(0, 12)
+  const currency = quoteCurrencies[cleanSymbol]
 
   const handleAdd = () => {
     const targetPrice = parseFloat(price)
-    // Sanitize symbol — same rules as the prices API: only A-Z 0-9 . -
-    const cleanSymbol = symbol.trim().replace(/[^A-Z0-9.\-]/gi, '').toUpperCase().slice(0, 12)
     if (!cleanSymbol) { setError('Wprowadź symbol'); return }
     if (!isFinite(targetPrice) || targetPrice <= 0) { setError('Podaj prawidłową cenę'); return }
-    addAlert({ symbol: cleanSymbol, targetPrice, direction, active: true })
+    addAlert({ symbol: cleanSymbol, targetPrice, direction, active: true, ...(currency ? { currency } : {}) })
     setSymbol('')
     setPrice('')
     setError(null)
@@ -63,12 +75,16 @@ export default function PriceAlerts() {
                 onChange={e => { setPrice(e.target.value); setError(null) }}
                 onKeyDown={e => e.key === 'Enter' && handleAdd()}
                 type="number"
-                placeholder="Cena"
+                placeholder={currency ? `Cena (${currency})` : 'Cena'}
+                aria-label={currency ? `Cena w ${currency}` : 'Cena w walucie notowania'}
                 className={clsx(
                   'flex-1 bg-black border px-2 py-1 text-[11px] text-[#c8c8c8] outline-none focus:border-[#00ff41]',
                   error && symbol.trim() ? 'border-[#ff0040]' : 'border-[#1c1c1c]'
                 )}
               />
+            </div>
+            <div className="text-[10px] text-[#777]">
+              {currency ? `Próg w walucie notowania (${currency})` : 'Próg w walucie notowania. Kod waluty pojawi się po pobraniu kursu.'}
             </div>
             {error && (
               <div className="text-[10px] text-[#ff0040] flex items-center gap-1">
@@ -117,6 +133,7 @@ export default function PriceAlerts() {
               <AlertRow
                 key={alert.id}
                 alert={alert}
+                currency={alert.currency ?? quoteCurrencies[alert.symbol]}
                 onRemove={removeAlert}
                 missingFromWatchlist={!watchlist.some(w => w.symbol === alert.symbol)}
               />
@@ -136,7 +153,7 @@ export default function PriceAlerts() {
               </button>
             </div>
             {triggered.map(alert => (
-              <AlertRow key={alert.id} alert={alert} onRemove={removeAlert} />
+              <AlertRow key={alert.id} alert={alert} currency={alert.currency ?? quoteCurrencies[alert.symbol]} onRemove={removeAlert} />
             ))}
           </div>
         )}
@@ -147,10 +164,12 @@ export default function PriceAlerts() {
 
 function AlertRow({
   alert,
+  currency,
   onRemove,
   missingFromWatchlist = false,
 }: {
   alert: PriceAlert
+  currency?: string
   onRemove: (id: string) => void
   missingFromWatchlist?: boolean
 }) {
@@ -165,7 +184,7 @@ function AlertRow({
           <span className={alert.direction === 'above' ? 'text-[#00ff41]' : 'text-[#ff0040]'}>
             {alert.direction === 'above' ? '▲' : '▼'}
           </span>
-          <span className="text-[#c8c8c8]">{formatPrice(alert.targetPrice)}</span>
+          <span className="text-[#c8c8c8]">{formatPrice(alert.targetPrice)}{currency ? ` ${currency}` : ''}</span>
           {alert.triggered && (
             <span className="text-[#ffaa00] text-[9px] border border-[#ffaa00] px-1">WYZWOLONY</span>
           )}

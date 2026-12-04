@@ -143,6 +143,23 @@ describe('supabase cloud sync (configured)', () => {
     await expect(refreshCloudSession(session)).rejects.toThrow('Sesja wygasła')
   })
 
+  it('does not save a late refresh response after logout cancels the request', async () => {
+    let reply!: (response: Response) => void
+    vi.mocked(fetch).mockImplementation(() => new Promise(resolve => { reply = resolve }))
+    const { refreshCloudSession, loadCloudSession, saveCloudSession } = await import('./supabase')
+    const session: CloudSession = { access_token: 'a', refresh_token: 'r', expires_at: 1, user: { id: 'u1' } }
+    saveCloudSession(session)
+    const controller = new AbortController()
+    const pending = refreshCloudSession(session, controller.signal)
+
+    controller.abort()
+    saveCloudSession(null)
+    reply(jsonResponse({ access_token: 'late', refresh_token: 'late-ref', user: { id: 'u1' } }))
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(loadCloudSession()).toBeNull()
+  })
+
   it('pushCloudPortfolio sends the state and returns the (possibly refreshed) session', async () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(jsonResponse({}, true, 204))
     const { pushCloudPortfolio } = await import('./supabase')

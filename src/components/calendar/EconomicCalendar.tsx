@@ -9,9 +9,19 @@ import { SkeletonBlock } from '@/components/ui/Skeleton'
 
 const REFRESH_MINUTES = 15
 
+class CalendarFetchError extends Error {
+  constructor(status: number, readonly demoEvents: EconomicEvent[]) {
+    super(`HTTP ${status}`)
+  }
+}
+
 const fetcher = async (url: string) => {
   const response = await fetch(url)
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  if (!response.ok) {
+    const body: unknown = response.status === 503 ? await response.json().catch(() => undefined) : undefined
+    const demoEvents = Array.isArray(body) && body.every(event => event?.quality === 'demo') ? body : []
+    throw new CalendarFetchError(response.status, demoEvents)
+  }
   return response.json()
 }
 
@@ -45,10 +55,11 @@ function readingColor(event: EconomicEvent): string {
 export default function EconomicCalendar() {
   const [countryFilter, setCountryFilter] = useState('ALL')
   const [importanceFilter, setImportanceFilter] = useState<'all' | EconomicEvent['importance']>('all')
-  const { data: events = [], isLoading, error } = useSWR<EconomicEvent[]>('/api/calendar', fetcher, {
+  const { data, isLoading, error } = useSWR<EconomicEvent[]>('/api/calendar', fetcher, {
     refreshInterval: REFRESH_MINUTES * 60_000,
     revalidateOnFocus: false,
   })
+  const events = data ?? (error instanceof CalendarFetchError ? error.demoEvents : [])
 
   const countries = [...new Set(events.map(event => event.country))].sort()
   const visibleEvents = events.filter(event =>
@@ -119,7 +130,9 @@ export default function EconomicCalendar() {
           'px-3 py-2 text-[10px]',
           hasEvents ? 'text-[#ffaa00]' : 'text-center text-[#ff0040]'
         )}>
-          {hasEvents ? '⚠ Błąd odświeżania kalendarza · ostatnio pobrane wydarzenia' : '⚠ Błąd ładowania kalendarza'}
+          {hasEvents && !hasDemoData
+            ? '⚠ Błąd odświeżania kalendarza · ostatnio pobrane wydarzenia'
+            : '⚠ Błąd ładowania kalendarza'}
         </div>
       )}
       {loadFailed ? null : isLoading && !hasEvents ? (

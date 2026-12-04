@@ -4,6 +4,7 @@ import useSWR from 'swr'
 import { clsx } from 'clsx'
 import { useStore } from '@/lib/store/useStore'
 import { formatCurrency, formatPrice, formatVolume } from '@/lib/utils/formatters'
+import { watchlistPricesKey } from '@/lib/utils/watchlistPrices'
 import {
   buildFxRates,
   convertMoney,
@@ -70,10 +71,10 @@ export default function Watchlist() {
     setSelectedSymbol,
     removeFromWatchlist,
     checkAlerts,
+    alerts,
     baseCurrency,
     setBaseCurrency,
   } = useStore()
-  const symbolsParam = watchlist.map(w => `${w.symbol}:${w.type}`).join(',')
 
   const prevPrices = useRef<Record<string, number>>({})
   const [flashMap, setFlashMap] = useState<Record<string, 'up' | 'down' | null>>({})
@@ -82,30 +83,37 @@ export default function Watchlist() {
 
   useEffect(() => () => { if (flashTimeout.current) clearTimeout(flashTimeout.current) }, [])
 
-  const { data: prices = [], isLoading: pricesLoading, error: pricesError } = useSWR<AssetPrice[]>(
-    watchlist.length ? `/api/prices?symbols=${symbolsParam}` : null,
+  const { data: quotes, isLoading: pricesLoading, error: pricesError } = useSWR<AssetPrice[]>(
+    watchlistPricesKey(watchlist),
     fetcher,
     {
       refreshInterval: 30000,
       revalidateOnFocus: false,
-      onSuccess: data => {
-        const newFlash: Record<string, 'up' | 'down' | null> = {}
-        const priceMap: Record<string, number> = {}
-        data.forEach(p => {
-          const prev = prevPrices.current[p.symbol]
-          if (prev !== undefined) {
-            newFlash[p.symbol] = p.price > prev ? 'up' : p.price < prev ? 'down' : null
-          }
-          prevPrices.current[p.symbol] = p.price
-          priceMap[p.symbol] = p.price
-        })
-        setFlashMap(newFlash)
-        checkAlerts(priceMap)
-        if (flashTimeout.current) clearTimeout(flashTimeout.current)
-        flashTimeout.current = setTimeout(() => setFlashMap({}), 800)
-      },
     }
   )
+  const prices = quotes ?? []
+
+  useEffect(() => {
+    if (!quotes) return
+    const newFlash: Record<string, 'up' | 'down' | null> = {}
+    for (const quote of quotes) {
+      const prev = prevPrices.current[quote.symbol]
+      if (prev !== undefined) newFlash[quote.symbol] = quote.price > prev ? 'up' : quote.price < prev ? 'down' : null
+      prevPrices.current[quote.symbol] = quote.price
+    }
+    setFlashMap(newFlash)
+    if (flashTimeout.current) clearTimeout(flashTimeout.current)
+    flashTimeout.current = setTimeout(() => setFlashMap({}), 800)
+  }, [quotes])
+
+  useEffect(() => {
+    if (!quotes || !alerts.some(alert => alert.active)) return
+    const observed = quotes.filter(quote => quote.quality !== 'demo' && Number.isFinite(quote.price) && quote.price > 0)
+    checkAlerts(
+      Object.fromEntries(observed.map(quote => [quote.symbol, quote.price])),
+      Object.fromEntries(observed.map(quote => [quote.symbol, quote.currency]))
+    )
+  }, [quotes, alerts, checkAlerts])
   const { data: indices = [] } = useSWR<MarketIndex[]>('/api/indices', fetcher, {
     refreshInterval: 60000,
     revalidateOnFocus: false,

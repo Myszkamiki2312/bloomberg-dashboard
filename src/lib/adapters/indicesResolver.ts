@@ -1,4 +1,5 @@
 import type { MarketIndex } from '@/types'
+import { fetchYahooChartRaw, previousYahooClose } from './yahoo'
 
 export const INDICES = [
   { ticker: '^GSPC',    label: 'SPX',    name: 'S&P 500'  },
@@ -14,21 +15,12 @@ export const INDICES = [
 
 export async function fetchQuote(ticker: string): Promise<{ price: number; prev: number; name: string } | null> {
   try {
-    const res = await fetch(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=2d`,
-      {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        next: { revalidate: 60 },
-        signal: AbortSignal.timeout(6000),
-      }
-    )
-    if (!res.ok) return null
-    const json = await res.json()
-    const meta = json?.chart?.result?.[0]?.meta
-    if (!meta?.regularMarketPrice) return null
+    const chart = await fetchYahooChartRaw(ticker, 'interval=1d&range=2d')
+    const meta = chart?.meta
+    if (!chart || !meta?.regularMarketPrice) return null
     return {
       price: meta.regularMarketPrice,
-      prev:  meta.chartPreviousClose ?? meta.regularMarketPrice,
+      prev:  previousYahooClose(chart, meta.regularMarketPrice),
       name:  meta.shortName ?? meta.longName ?? ticker,
     }
   } catch {

@@ -54,6 +54,13 @@ describe('fetchTradingViewPrices', () => {
     expect(result).toEqual([])
   })
 
+  it('omits a stock quote whose currency is missing', async () => {
+    const row = scanRow('GPW:NOCURRENCY')
+    row.d[6] = ' '
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ data: [row] }))
+    await expect(fetchTradingViewPrices([{ symbol: 'NOCURRENCY.WA', type: 'stock' }])).resolves.toEqual([])
+  })
+
   it('computes absolute change from the percent change and current price', async () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       jsonResponse({ data: [{ s: 'NASDAQ:CCCC5', d: ['CCCC5', 'C Corp', 110, 10, 1, 1, 'USD', 'streaming'] }] })
@@ -206,6 +213,25 @@ describe('tradingview scan caching behavior', () => {
     vi.setSystemTime(6 * 60_000) // past the 5-minute stale window
     ;(fetch as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('still down'))
     await expect(fetchTradingViewPrices([{ symbol: 'CACHE5', type: 'stock' }])).rejects.toThrow('still down')
+  })
+
+  it('retains a missing quote after a partial scan without extending its expiry', async () => {
+    const symbols = [{ symbol: 'CACHE6', type: 'stock' as const }, { symbol: 'CACHE7', type: 'stock' as const }]
+    const first = scanRow('NASDAQ:CACHE6')
+    const second = scanRow('NASDAQ:CACHE7')
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({ data: [first, second] }))
+      .mockResolvedValueOnce(jsonResponse({ data: [second] }))
+      .mockResolvedValueOnce(jsonResponse({}, false, 503))
+      .mockResolvedValueOnce(jsonResponse({}, false, 503))
+    const [original] = await fetchTradingViewPrices(symbols)
+
+    vi.setSystemTime(26_000)
+    expect(await fetchTradingViewPrices(symbols)).toMatchObject([original, { symbol: 'CACHE7' }])
+    vi.setSystemTime(52_000)
+    expect(await fetchTradingViewPrices(symbols)).toMatchObject([original, { symbol: 'CACHE7' }])
+    vi.setSystemTime(301_000)
+    expect(await fetchTradingViewPrices(symbols)).toMatchObject([{ symbol: 'CACHE7' }])
   })
 })
 

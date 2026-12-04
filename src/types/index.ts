@@ -42,6 +42,7 @@ export interface PriceAlert {
   id: string
   symbol: string
   targetPrice: number
+  currency?: string
   direction: 'above' | 'below'
   active: boolean
   triggered: boolean

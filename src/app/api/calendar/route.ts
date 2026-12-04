@@ -13,6 +13,7 @@ export async function GET() {
     if (events.length > 0) return NextResponse.json(events, { headers })
   } catch (error) {
     console.error('Economic calendar error:', error)
+    return NextResponse.json(getMockCalendar(), { status: 503, headers: { 'Cache-Control': 'no-store' } })
   }
 
   return NextResponse.json(getMockCalendar(), { headers })

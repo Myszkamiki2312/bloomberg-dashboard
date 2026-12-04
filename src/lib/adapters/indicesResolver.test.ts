@@ -124,6 +124,21 @@ describe('fetchQuote', () => {
     expect(result).toEqual({ price: 100, prev: 90, name: 'S&P 500' })
   })
 
+  it('uses the close before the quote session even when Yahoo includes a newer empty candle', async () => {
+    const times = ['2026-12-02T14:30:00Z', '2026-12-03T14:30:00Z', '2026-12-04T14:30:00Z']
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ chart: { result: [{
+      meta: {
+        regularMarketPrice: 27610.992, regularMarketTime: Date.parse('2026-12-03T21:00:00Z') / 1000,
+        exchangeTimezoneName: 'America/New_York', chartPreviousClose: 27523.77, shortName: 'NASDAQ-100',
+      },
+      timestamp: times.map(time => Date.parse(time) / 1000),
+      indicators: { quote: [{ close: [27367.5605, 27610.99, null] }] },
+    }] } }))
+    const result = await fetchQuote('^NDX')
+    expect(result?.prev).toBe(27367.5605)
+    expect((result!.price / result!.prev - 1) * 100).toBeCloseTo(0.889, 3)
+  })
+
   it('falls back to regularMarketPrice as prev when chartPreviousClose is missing', async () => {
     ;(fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       jsonResponse({ chart: { result: [{ meta: { regularMarketPrice: 100, shortName: 'x' } }] } })
